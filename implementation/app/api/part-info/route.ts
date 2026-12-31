@@ -19,7 +19,7 @@ export async function GET() {
         out[name] = partInfoOf(JSON.parse(await readFile(path.join(PARTS_DIR, f), "utf-8")));
       } catch (err) {
         out[name] = {
-          partTypes: [], combinableTypes: [], usedMatchVariables: [], definedMatchVariables: [],
+          partTypes: [], combinableTypes: [], usedMatchVariables: [], definedMatchVariables: [], usedMatchPoints: [], definedMatchPoints: [],
           error: (err as Error).message,
         };
       }

@@ -22,6 +22,9 @@ export interface PointDef {
   "x&y"?: string;
   pointType?: string;
   position?: string;
+  /** Makes this point a match point of that name: other loaded parts can
+   *  place a point on it with "x&y": "f:isMatchPoint(<name>)". */
+  isMatchPoint?: string;
 }
 
 /**
@@ -109,6 +112,9 @@ export interface PartDef {
   /** Match variables this part needs; it is rendered only if loaded parts
    *  define all of them. */
   used_match_variables?: string | string[];
+  /** Pin this part to the part defining this match point (it then moves and
+   *  rotates with it). */
+  pinned_to_matchpoint?: string;
 }
 
 export type Measurements = Record<string, number>;
@@ -117,9 +123,11 @@ export type Measurements = Record<string, number>;
 
 /** Type of a line, chosen by the user ("Specify line"). "seam" is the default
  *  for every line. The line type determines the allowance type. */
-export type LineType = "seam" | "maxi-allowance-hem" | "mini-allowance-hem" | "fold";
+export type LineType = "seam" | "maxi-allowance-hem" | "mini-allowance-hem" | "fold" | "marker";
 
-export const LINE_TYPES: LineType[] = ["seam", "maxi-allowance-hem", "mini-allowance-hem", "fold"];
+/** "marker": the line becomes a marking (drawn dotted, always shown, not part
+ *  of the outline, so no seam allowance) — see the lineSpec replay in edits.ts. */
+export const LINE_TYPES: LineType[] = ["seam", "maxi-allowance-hem", "mini-allowance-hem", "fold", "marker"];
 
 /** Seam-allowance class of a line (derived from its line type). */
 export type AllowanceType = "seam" | "maxi-allowance-hem" | "mini-allowance-hem" | "fold-no-allowance";
@@ -135,7 +143,7 @@ export const ALLOWANCE_MM: Record<AllowanceType, number> = {
 /** The allowance type a line type implies: a fold gets no allowance; the
  *  other line types share their allowance type's name. */
 export function allowanceTypeOf(lineType: LineType): AllowanceType {
-  return lineType === "fold" ? "fold-no-allowance" : lineType;
+  return lineType === "fold" || lineType === "marker" ? "fold-no-allowance" : lineType;
 }
 
 /** Human-readable allowance width, e.g. "10 mm", "4 cm", "none". */

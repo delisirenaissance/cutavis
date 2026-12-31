@@ -32,7 +32,9 @@ export function buildThumbnailSvg(pieces: PartPiece[]): string | null {
     } catch {
       allowance = null;
     }
-    const lines = Object.entries(g.paths).filter(([k]) => g.lineTypes[k] !== "aux");
+    const lines = Object.entries(g.paths)
+      .filter(([k]) => g.lineTypes[k] !== "aux")
+      .map(([k, d]) => [d, g.lineTypes[k] === "marker"] as const); // markers dotted
     const circles = Object.values(g.circles ?? {}).filter((c) => c.lineType !== "aux");
     if (g.bbox && lines.length) {
       grow(g.bbox.minX, g.bbox.minY);
@@ -60,8 +62,18 @@ export function buildThumbnailSvg(pieces: PartPiece[]): string | null {
         const pts = allowance.map((q) => `${q.x.toFixed(3)},${q.y.toFixed(3)}`).join(" ");
         parts.push(`<polygon points="${pts}" fill="#f6e9f1" stroke="#c9a3b9" stroke-width="${px(1)}"/>`);
       }
-      for (const [, d] of lines) parts.push(`<path d="${esc(d)}"/>`);
-      for (const c of circles) parts.push(`<circle cx="${c.cx}" cy="${c.cy}" r="${c.r}"/>`);
+      for (const [d, marker] of lines)
+        parts.push(
+          marker
+            ? `<path d="${esc(d)}" stroke-dasharray="0 ${px(6)}" stroke-width="${px(2.5)}"/>`
+            : `<path d="${esc(d)}"/>`
+        );
+      for (const c of circles)
+        parts.push(
+          `<circle cx="${c.cx}" cy="${c.cy}" r="${c.r}"${
+            c.lineType === "marker" ? ` stroke-dasharray="0 ${px(6)}" stroke-width="${px(2.5)}"` : ""
+          }/>`
+        );
       return parts.join("");
     })
     .join("");

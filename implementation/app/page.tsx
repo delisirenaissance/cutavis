@@ -86,9 +86,8 @@ import { usedMeasurements } from "@/lib/usedVariables";
 import { clampToSpec, customOverridesFor, userVarErrors, userVarSpecs, userVarValues, type UserVarSpec } from "@/lib/userVars";
 import {
   combinableTypesOf,
-  matchValuesFromGeometry,
   describePartTypeChange,
-  missingMatchVariables,
+  evaluateMatchedParts,
   partInfoOf,
   partTypeChange,
   usedMatchVariablesOf,
@@ -508,7 +507,7 @@ export default function Home() {
       }
       return { file: lp.file, part, parseError };
     });
-    const evaluate = (part: PartDef, match: Measurements): GeometryResult => {
+    const evaluate = (part: PartDef, match: Measurements, points: Record<string, Vec2>): GeometryResult => {
       const s: Measurements = {
         ...variableValues,
         // Only the match variables this part declares (keeps the result
@@ -523,7 +522,7 @@ export default function Home() {
       // error, not crash the whole page.
       try {
         for (const v of collectVariables(part)) if (!(v in s)) s[v] = 0;
-        let base = evaluatePart(part, s);
+        let base = evaluatePart(part, s, points);
         const uvErrors = userVarErrors(part);
         if (Object.keys(uvErrors).length) base = { ...base, errors: { ...uvErrors, ...base.errors } };
         return base;
@@ -534,28 +533,18 @@ export default function Home() {
         };
       }
     };
-    const matchValues: Measurements = {};
-    const bases: (GeometryResult | undefined)[] = parsed.map(() => undefined);
-    for (let progress = true; progress; ) {
-      progress = false;
-      parsed.forEach((p, i) => {
-        if (bases[i] || !p.part || missingMatchVariables(p.part, matchValues).length) return;
-        const base = evaluate(p.part, matchValues);
-        bases[i] = base;
-        for (const [k, v] of Object.entries(matchValuesFromGeometry(p.part, base)))
-          if (!(k in matchValues)) matchValues[k] = v;
-        progress = true;
-      });
-    }
-    const entries = parsed.map((p, i) => ({
-      ...p,
-      base: bases[i] ?? null,
-      missingMatch: p.part && !bases[i] ? missingMatchVariables(p.part, matchValues) : [],
-    }));
-    return { entries, matchValues };
+    // Dependency order, match points / variables, pins, circular-dependency
+    // errors: lib/matchVariables.ts.
+    const r = evaluateMatchedParts(
+      parsed.map((p) => ({ file: p.file, part: p.part })),
+      (part, values, points) => evaluate(part, values, points)
+    );
+    const entries = r.entries.map((e, i) => ({ ...e, parseError: parsed[i].parseError }));
+    return { entries, matchValues: r.matchValues, matchPoints: r.matchPoints };
   }, [loadedParts, variableValues, customOverrides]);
   const partEntries = partEval.entries;
   const matchValues = partEval.matchValues;
+  const matchPoints = partEval.matchPoints;
 
   // "Add <type>" above the plot: the types the loaded parts can be combined
   // with, if some part file is of that type.
@@ -567,7 +556,10 @@ export default function Home() {
     return out;
   }, [partEntries, partInfo]);
   const blockedParts = useMemo(
-    () => partEntries.filter((e) => e.missingMatch.length).map((e) => ({ file: e.file, missing: e.missingMatch })),
+    () =>
+      partEntries
+        .filter((e) => e.blocked)
+        .map((e) => ({ file: e.file, missing: e.missingMatch, message: e.blocked!.message, error: e.blocked!.error })),
     [partEntries]
   );
 
@@ -579,7 +571,7 @@ export default function Home() {
     () =>
       partEntries
         .filter((e) => e.base)
-        .map((e): PartPiece => ({ id: e.file, geometry: e.base! })),
+        .map((e): PartPiece => ({ id: e.file, geometry: e.base!, ...(e.pinnedTo ? { pinnedTo: e.pinnedTo } : {}) })),
     [partEntries]
   );
   const plotEval = useMemo(() => {
@@ -1022,15 +1014,30 @@ export default function Home() {
     if (!specify) return [];
     const selKey = specify.sel ? `${specify.sel.pieceId}::${specify.sel.line}` : null;
     const geomById = new Map(plotPieces.map((p) => [p.id, p.geometry]));
-    return allOutlineSegs.map((s) => {
-      const key = `${s.pieceId}::${s.line}`;
-      const spec = geomById.get(s.pieceId)?.lineSpecs?.[s.line];
+    const roleOf = (pieceId: string, line: string): "plain" | "selected" | "candidate" => {
+      const key = `${pieceId}::${line}`;
+      const spec = geomById.get(pieceId)?.lineSpecs?.[line];
       const specified = !!spec && (spec.lineType !== "seam" || spec.marker != null);
-      const role: "plain" | "selected" | "candidate" =
-        key === selKey ? "selected" : specified ? "candidate" : "plain";
-      return { key, bezier: s.bezier, role, clickable: true };
-    });
-  }, [specify, allOutlineSegs, plotPieces]);
+      return key === selKey ? "selected" : specified ? "candidate" : "plain";
+    };
+    const segs: { key: string; bezier: Bezier; role: "plain" | "selected" | "candidate"; clickable: boolean; aux?: boolean; marker?: boolean }[] =
+      allOutlineSegs.map((s) => ({ key: `${s.pieceId}::${s.line}`, bezier: s.bezier, role: roleOf(s.pieceId, s.line), clickable: true }));
+    // Also the lines off the outline: markers (so they can be changed back)
+    // and aux lines while shown (so they can become markers).
+    const taken = new Set(segs.map((x) => x.key));
+    for (const p of plotPieces) {
+      for (const [line, d] of Object.entries(p.geometry.paths)) {
+        const key = `${p.id}::${line}`;
+        if (taken.has(key)) continue;
+        const lt = p.geometry.lineTypes[line];
+        if (lt === "aux" && !showAuxLines) continue;
+        const bezier = parsePathBezier(d);
+        if (!bezier) continue;
+        segs.push({ key, bezier, role: roleOf(p.id, line), clickable: true, aux: lt === "aux", marker: lt === "marker" });
+      }
+    }
+    return segs;
+  }, [specify, allOutlineSegs, plotPieces, showAuxLines]);
 
   const specifyInstruction = !specify
     ? ""
@@ -1059,7 +1066,7 @@ export default function Home() {
         ? lineDeleteGroup(selPiece.geometry, lineDelete.sel.line).map((k) => `${selPiece.id}::${k}`)
         : []
     );
-    const segs: { key: string; bezier: Bezier; role: "plain" | "selected"; clickable: boolean; aux: boolean }[] = [];
+    const segs: { key: string; bezier: Bezier; role: "plain" | "selected"; clickable: boolean; aux: boolean; marker: boolean }[] = [];
     for (const p of plotPieces) {
       for (const [line, d] of Object.entries(p.geometry.paths)) {
         const aux = p.geometry.lineTypes[line] === "aux";
@@ -1067,7 +1074,8 @@ export default function Home() {
         const bezier = parsePathBezier(d);
         if (!bezier) continue;
         const key = `${p.id}::${line}`;
-        segs.push({ key, bezier, role: selKeys.has(key) ? "selected" : "plain", clickable: true, aux });
+        const marker = p.geometry.lineTypes[line] === "marker";
+        segs.push({ key, bezier, role: selKeys.has(key) ? "selected" : "plain", clickable: true, aux, marker });
       }
     }
     return segs;
@@ -2090,7 +2098,10 @@ export default function Home() {
     const sep = key.indexOf("::");
     const pieceId = key.slice(0, sep);
     const line = key.slice(sep + 2);
-    const spec = plotPieces.find((p) => p.id === pieceId)?.geometry.lineSpecs?.[line] ?? DEFAULT_LINE_SPEC;
+    const g = plotPieces.find((p) => p.id === pieceId)?.geometry;
+    // A marker line from the part JSON (no spec yet) shows as "marker".
+    const spec =
+      g?.lineSpecs?.[line] ?? (g?.lineTypes[line] === "marker" ? { ...DEFAULT_LINE_SPEC, lineType: "marker" as const } : DEFAULT_LINE_SPEC);
     setSpecify({ sel: { pieceId, line }, lineType: spec.lineType, marker: spec.marker });
   }
 
@@ -3441,6 +3452,7 @@ export default function Home() {
             partInfo={partInfo}
             loadedFiles={loadedFiles}
             matchValues={matchValues}
+            matchPoints={matchPoints}
             variables={variableValues}
             blocked={blockedParts}
             onAdd={handleAddPart}
@@ -3866,6 +3878,7 @@ export default function Home() {
                                 <option value="seam">seam</option>
                                 <option value="hem">hem</option>
                                 <option value="aux">aux</option>
+                                <option value="marker">marker (dotted)</option>
                               </select>
                             </label>
                             {drawLine.from && drawLine.to && drawLine.bow && (
@@ -3931,7 +3944,7 @@ export default function Home() {
                                   >
                                     {LINE_TYPES.map((lt) => (
                                       <option key={lt} value={lt}>
-                                        {lt} (allowance: {formatAllowance(allowanceTypeOf(lt))})
+                                        {lt === "marker" ? "marker (dotted, no outline)" : `${lt} (allowance: ${formatAllowance(allowanceTypeOf(lt))})`}
                                       </option>
                                     ))}
                                   </select>

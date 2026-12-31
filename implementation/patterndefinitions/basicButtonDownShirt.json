@@ -44,67 +44,6 @@
         "cut",
         "L28"
       ]
-    },
-    {
-      "type": "translate",
-      "part": "button_placket",
-      "dx": -72.19701492537314,
-      "dy": 4.979104477611941,
-      "rel": {
-        "other": "basicTopWithDarts_Front_Passformklasse4",
-        "lineA": "L3",
-        "tA": 0.5,
-        "lineB": "L42",
-        "tB": 0.4975,
-        "gap": {
-          "x": -1.1970149253731535,
-          "y": 0.0909777119869446
-        }
-      }
-    },
-    {
-      "type": "translate",
-      "part": "button_placket",
-      "dx": 0.9295522388059702,
-      "dy": 0.15492537313432836,
-      "rel": {
-        "other": "basicTopWithDarts_Front_Passformklasse4",
-        "lineA": "L3",
-        "tA": 0.5,
-        "lineB": "L42",
-        "tB": 0.5,
-        "gap": {
-          "x": -0.2674626865671712,
-          "y": 0.034029850746264856
-        }
-      }
-    },
-    {
-      "type": "translate",
-      "part": "basicTopWithDarts_Front_Passformklasse4",
-      "dx": -0.2674626865671712,
-      "dy": 0.034029850746264856,
-      "rel": {
-        "other": "button_placket",
-        "lineA": "L42",
-        "tA": 0.5,
-        "lineB": "L3",
-        "tB": 0.5,
-        "gap": {
-          "x": 0,
-          "y": 0
-        }
-      }
-    },
-    {
-      "type": "rename",
-      "part": "button_placket",
-      "name": "button placket"
-    },
-    {
-      "type": "rename",
-      "part": "basicTopWithDarts_Front_Passformklasse4",
-      "name": "front part"
     }
   ]
 }

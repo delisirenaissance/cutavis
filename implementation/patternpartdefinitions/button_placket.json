@@ -10,29 +10,42 @@
   "part_type": ["button plucket"],
   "can_be_combined_with_types": ["upperbody"],
   "used_match_variables": ["centerFrontLength"],
+  "pinned_to_matchpoint": "centerFrontNeckPoint",
   "local_variables": {},
   "points": {
-     "1": {"x": "5", "y": "0"},
-     "2": {"x": "point(1->x)", "y": "centerFrontLength"},
+     "1": {"x&y": "f:isMatchPoint(centerFrontNeckPoint)"},
+     "2": {"x": "point(1->x)", "y": "point(1->y) + centerFrontLength"},
      "3": {"x": "point(1->x) + placketWidth", "y": "point(1->y)"}, 
-      "4": {"x": "point(3->x)", "y": "point(2->y)"}
+      "4": {"x": "point(3->x)", "y": "point(2->y)"},
+      "5": {"x": "point(1->x) + (1/2)*(point(3->x)-point(1->x))", "y": "point(1->y)"},
+      "6": {"x": "point(5->x)", "y": "point(2->y)"},
+      "7": {"x": "point(1->x)-placketWidth", "y": "point(1->y)"},
+       "8": {"x": "point(7->x)", "y": "point(4->y)"}
    },
   "lines": {
      "L1": {
-       "lineType": "seam",
+       "lineType": "fold",
        "linePointReferences": ["1","1","2","2"] 
      },
      "L2": {
        "lineType": "seam",
-       "linePointReferences": ["1","1","3","3"] 
+       "linePointReferences": ["7","7","5","5"] 
      },
      "L3": {
-       "lineType": "seam",
+       "lineType": "aux",
        "linePointReferences": ["3","3","4","4"] 
      },
      "L4": {
        "lineType": "seam",
-       "linePointReferences": ["2","2","4","4"] 
+       "linePointReferences": ["8","8","6","6"] 
+     },
+     "L5": {
+       "lineType": "marker",
+       "linePointReferences": ["5","5","6","6"] 
+     },
+     "L6": {
+       "lineType": "seam",
+       "linePointReferences": ["7","7","8","8"] 
      }
   }
 }

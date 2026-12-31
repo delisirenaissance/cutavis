@@ -80,6 +80,8 @@ export interface MergeOverlay {
     clickable: boolean;
     /** An aux line: drawn dashed like on the plot (grey unless picked/hovered). */
     aux?: boolean;
+    /** A marker line: drawn dotted like on the plot. */
+    marker?: boolean;
   }[];
   onPick: (key: string) => void;
 }
@@ -644,6 +646,8 @@ export function PatternSvg({
               const lt = g.lineTypes[name];
               if (lt === "aux" && !showAuxLines) return null;
               const isAux = lt === "aux";
+              // Marker lines: always shown, dotted (round caps on 0-length dashes).
+              const isMarker = lt === "marker";
               return (
                 <g key={name}>
                   {/* Wide transparent hit area so the thin line is easy to grab. */}
@@ -673,9 +677,11 @@ export function PatternSvg({
                         ? unit * 0.6
                         : isHighlighted
                         ? unit * 1.6
+                        : isMarker
+                        ? unit * 1.3
                         : unit * 1.0
                     }
-                    strokeDasharray={isAux ? `${unit * 3} ${unit * 2}` : undefined}
+                    strokeDasharray={isAux ? `${unit * 3} ${unit * 2}` : isMarker ? `0 ${unit * 2.2}` : undefined}
                     strokeLinecap="round"
                     strokeLinejoin="round"
                     pointerEvents="none"
@@ -698,8 +704,9 @@ export function PatternSvg({
                   <circle cx={c.cx} cy={c.cy} r={c.r} fill="none" stroke="transparent" strokeWidth={unit * 4} />
                   <circle
                     cx={c.cx} cy={c.cy} r={c.r} fill="none" stroke={stroke}
-                    strokeWidth={isAux || isDimmed ? unit * 0.6 : isHighlighted ? unit * 1.6 : unit * 1.0}
-                    strokeDasharray={isAux ? `${unit * 3} ${unit * 2}` : undefined}
+                    strokeWidth={isAux || isDimmed ? unit * 0.6 : isHighlighted ? unit * 1.6 : c.lineType === "marker" ? unit * 1.3 : unit * 1.0}
+                    strokeDasharray={isAux ? `${unit * 3} ${unit * 2}` : c.lineType === "marker" ? `0 ${unit * 2.2}` : undefined}
+                    strokeLinecap="round"
                     pointerEvents="none"
                   />
                 </g>
@@ -1055,7 +1062,7 @@ export function PatternSvg({
                 <path
                   d={bezierToPath(s.bezier)} fill="none"
                   stroke={hovered ? "#1a73e8" : color} strokeWidth={width}
-                  strokeDasharray={s.aux ? `${unit * 3} ${unit * 2}` : undefined}
+                  strokeDasharray={s.aux ? `${unit * 3} ${unit * 2}` : s.marker ? `0 ${unit * 2.2}` : undefined}
                   strokeLinecap="round" pointerEvents="none"
                 />
                 {s.clickable && (

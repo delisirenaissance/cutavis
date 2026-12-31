@@ -2194,6 +2194,13 @@ svg {
   color: var(--error);
 }
 
+.part-type-blocked.error {
+  font-weight: 600;
+  padding: 4px 8px;
+  border: 1px solid var(--error);
+  border-radius: 6px;
+}
+
 .part-type-row {
   display: flex;
   gap: 10px;

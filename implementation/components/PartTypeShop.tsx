@@ -10,7 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 import { collectVariables, evaluatePart } from "@/lib/geometry";
 import { buildThumbnailSvg } from "@/lib/thumbnail";
 import { userVarValues } from "@/lib/userVars";
-import { usedMatchVariablesOf, type PartInfo } from "@/lib/matchVariables";
+import { usedMatchPointsOf, usedMatchVariablesOf, type PartInfo } from "@/lib/matchVariables";
 import type { Measurements, PartDef } from "@/lib/types";
 
 interface Props {
@@ -20,10 +20,13 @@ interface Props {
   loadedFiles: string[];
   /** Match variables defined by the loaded parts (name → value). */
   matchValues: Measurements;
+  /** Match points defined by the loaded parts (name → position). */
+  matchPoints: Record<string, { x: number; y: number }>;
   /** Formula scope (measurements, body form, calculated variables). */
   variables: Measurements;
-  /** Loaded parts that are not drawn because match variables are missing. */
-  blocked: { file: string; missing: string[] }[];
+  /** Loaded parts that are not drawn: match variables / points missing, or
+   *  a circular match dependency (`error`). */
+  blocked: { file: string; missing: string[]; message: string; error: boolean }[];
   onAdd: (file: string) => void;
   onRemove: (file: string) => void;
   /** Re-read the part metadata (on opening a shop). */
@@ -33,7 +36,7 @@ interface Props {
 const typeLabel = (t: string) => t.replace(/[_-]+/g, " ");
 
 export function PartTypeShop({
-  types, partInfo, loadedFiles, matchValues, variables, blocked, onAdd, onRemove, onRefresh,
+  types, partInfo, loadedFiles, matchValues, matchPoints, variables, blocked, onAdd, onRemove, onRefresh,
 }: Props) {
   const [openType, setOpenType] = useState<string | null>(null);
   // Raw text of candidate part files (for the previews), fetched on demand.
@@ -78,13 +81,14 @@ export function PartTypeShop({
         const part = JSON.parse(txt) as PartDef;
         const used = usedMatchVariablesOf(part);
         if (used.some((v) => !(v in matchValues))) continue;
+        if (usedMatchPointsOf(part).some((v) => !(v in matchPoints))) continue;
         const s: Measurements = {
           ...variables,
           ...Object.fromEntries(used.map((v) => [v, matchValues[v]])),
           ...userVarValues(part),
         };
         for (const v of collectVariables(part)) if (!(v in s)) s[v] = 0;
-        const g = evaluatePart(part, s);
+        const g = evaluatePart(part, s, matchPoints);
         // Only aux lines (a part still being defined) → draw those instead.
         const svg =
           buildThumbnailSvg([{ id: f, geometry: g }]) ??
@@ -97,12 +101,12 @@ export function PartTypeShop({
       }
     }
     return out;
-  }, [candidates, texts, variables, matchValues]);
+  }, [candidates, texts, variables, matchValues, matchPoints]);
 
   // Which part files define a match variable (for the "needs …" hint).
   const definers = (v: string) =>
     Object.keys(partInfo)
-      .filter((f) => partInfo[f].definedMatchVariables.includes(v))
+      .filter((f) => partInfo[f].definedMatchVariables.includes(v) || (partInfo[f].definedMatchPoints ?? []).includes(v))
       .map((f) => partInfo[f].title ?? f);
 
   if (!types.length && !blocked.length) return null;
@@ -130,9 +134,8 @@ export function PartTypeShop({
         </div>
       )}
       {blocked.map((b) => (
-        <p key={b.file} className="part-type-blocked">
-          “{partInfo[b.file]?.title ?? b.file}” is not drawn: it needs{" "}
-          {b.missing.join(", ")}, which no loaded part defines.
+        <p key={b.file} className={`part-type-blocked${b.error ? " error" : ""}`}>
+          {b.error ? "Error: " : ""}“{partInfo[b.file]?.title ?? b.file}” is not drawn: {b.message}.
         </p>
       ))}
       {open && (
@@ -141,7 +144,10 @@ export function PartTypeShop({
           {candidates.map((f) => {
             const info = partInfo[f];
             const loaded = loadedFiles.includes(f);
-            const missing = info.usedMatchVariables.filter((v) => !(v in matchValues));
+            const missing = [
+              ...info.usedMatchVariables.filter((v) => !(v in matchValues)),
+              ...(info.usedMatchPoints ?? []).filter((v) => !(v in matchPoints)),
+            ];
             const selectable = !loaded && missing.length === 0 && !info.error;
             const preview = previews[f];
             const title = info.title ?? f;

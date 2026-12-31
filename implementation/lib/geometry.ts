@@ -254,6 +254,9 @@ export interface GeometryResult {
   lineSpecs?: Record<string, LineSpec>;
   /** Evaluated circles by name (markings; not part of the outline). */
   circles?: Record<string, ResolvedCircle>;
+  /** Lines turned into markers by a lineSpec edit: their previous lineType,
+   *  restored when a later lineSpec makes them something else again. */
+  lineTypesBeforeMarker?: Record<string, string | undefined>;
 }
 
 // ── Geometric function helpers ────────────────────────────────────────────────
@@ -874,7 +877,13 @@ function evalCondition(
   throw new Error(`Condition must evaluate to a boolean or number (got ${typeof value})`);
 }
 
-export function evaluatePart(part: PartDef, measurements: Measurements): GeometryResult {
+/** `matchPoints`: match points defined by other loaded parts (name → point),
+ *  used by "x&y": "f:isMatchPoint(name)" (lib/matchVariables.ts). */
+export function evaluatePart(
+  part: PartDef,
+  measurements: Measurements,
+  matchPoints: Record<string, { x: number; y: number }> = {}
+): GeometryResult {
   const sane = sanitizeLines(part);
   part = normalizeFormulas(sane.part);
   const points: Record<string, ResolvedPoint> = {};
@@ -1181,6 +1190,20 @@ export function evaluatePart(part: PartDef, measurements: Measurements): Geometr
         const x = tip.x + (dx / dlen) * extra;
         const y = tip.y + (dy / dlen) * extra;
         points[name] = { x, y, pointType: pd.pointType, position: pd.position };
+      } else if (gf.func === "isMatchPoint") {
+        // f:isMatchPoint(name): the match point of that name, defined in
+        // another loaded part by a point with "isMatchPoint": "name".
+        const mp = (gf.args[0] ?? "").replace(/^["']|["']$/g, "").trim();
+        if (gf.args.length !== 1 || !mp) {
+          errors[`point ${name}`] = `isMatchPoint requires 1 argument (the match point name), got ${gf.args.length}`;
+          continue;
+        }
+        const p = Object.prototype.hasOwnProperty.call(matchPoints, mp) ? matchPoints[mp] : undefined;
+        if (!p) {
+          errors[`point ${name}`] = `Match point "${mp}" is not defined by a loaded part (a point with "isMatchPoint": "${mp}")`;
+          continue;
+        }
+        points[name] = { x: p.x, y: p.y, pointType: pd.pointType, position: pd.position };
       } else {
         errors[`point ${name}`] = `Unknown geometric function "f:${gf.func}"`;
       }

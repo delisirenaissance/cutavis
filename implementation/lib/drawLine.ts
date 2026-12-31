@@ -21,7 +21,7 @@ import {
   type Vec2,
 } from "./split";
 
-export type DrawnLineType = "seam" | "hem" | "aux";
+export type DrawnLineType = "seam" | "hem" | "aux" | "marker";
 
 export interface DrawLineEdit {
   type: "drawLine";

@@ -335,6 +335,8 @@ export function applyPatternEdits(
   // Pins: pinned part → host. A "combination" is a host with everything pinned
   // to it (transitively); moves/rotations apply to the whole combination.
   const pins = new Map<string, string>();
+  // Pins given with the base pieces (e.g. "pinned_to_matchpoint" in the JSON).
+  for (const b of bases) if (b.pinnedTo && b.pinnedTo !== b.id) pins.set(b.id, b.pinnedTo);
   const rootOf = (id: string): string => {
     let cur = id;
     for (let guard = 0; pins.has(cur) && guard < 1000; guard++) cur = pins.get(cur)!;
@@ -438,9 +440,24 @@ export function applyPatternEdits(
     } else if (e.type === "lineSpec") {
       const g = pieces.get(e.part);
       if (!g || !(e.line in g.paths)) continue; // line gone → nothing to specify
+      const spec = lineSpecFromEdit(e);
+      // "marker" also changes the display type (dotted, out of the outline);
+      // another type afterwards restores the previous one (a line that is a
+      // marker in the part JSON becomes a seam).
+      const lineTypes = { ...g.lineTypes };
+      const before = { ...g.lineTypesBeforeMarker };
+      if (spec.lineType === "marker") {
+        if (lineTypes[e.line] !== "marker") before[e.line] = lineTypes[e.line];
+        lineTypes[e.line] = "marker";
+      } else if (lineTypes[e.line] === "marker") {
+        lineTypes[e.line] = e.line in before ? before[e.line] : "seam";
+        delete before[e.line];
+      }
       pieces.set(e.part, {
         ...g,
-        lineSpecs: { ...g.lineSpecs, [e.line]: lineSpecFromEdit(e) },
+        lineTypes,
+        lineTypesBeforeMarker: before,
+        lineSpecs: { ...g.lineSpecs, [e.line]: spec },
       });
     } else if (e.type === "rename") {
       if (!pieces.has(e.part)) continue;

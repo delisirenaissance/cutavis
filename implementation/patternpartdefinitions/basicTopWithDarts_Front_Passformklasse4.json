@@ -151,7 +151,8 @@
     },
     "23": {
       "x": "point(5->x)",
-      "y": "point(5->y)+HlB+1.5+neckdepth"
+      "y": "point(5->y)+HlB+1.5+neckdepth",
+      "isMatchPoint": "centerFrontNeckPoint"
     },
     "6b": {
       "x&y": "f:prolongLineToReachLength(L8,neckwidth)"

@@ -13,7 +13,7 @@ running (they share `.next` and it corrupts; restart `npm run dev` to recover).
   `PartDef`): `part_specific_user_definable_variables`, `local_variables`,
   `points` (`x`/`y` formulas or `"x&y": "f:intersectLines(...)"`), and `lines`.
   Each line has `linePointReferences: [start, c1, c2, end]` (a straight line is
-  `[A,A,B,B]`), `lineType` = `seam` | `hem` | `aux`, and optional display
+  `[A,A,B,B]`), `lineType` = `seam` | `hem` | `aux` | `marker`, and optional display
   gates `condition` and `conditionForLineToBeDisplayed` (same semantics;
   every one defined must be true, else the line is omitted entirely — no path,
   not in the outline). Formula (optional `if ` prefix, Excel syntax ok,
@@ -77,6 +77,27 @@ running (they share `.next` and it corrupts; restart `npm run dev` to recover).
     if its used match variables are defined (else "Needs X (from <part>)");
     loaded ones show "✓ In pattern" + Remove (`handleShopRemove`, confirms
     if edits would be dropped).
+  - **Match points**: a point with `"isMatchPoint": "centerFrontNeck"`
+    defines a match point (its position in that part's base geometry).
+    Another part uses it with `"x&y": "f:isMatchPoint(centerFrontNeck)"`
+    (evaluatePart's 3rd argument `matchPoints`; unknown name → point error).
+    `"pinned_to_matchpoint": "<name>"` pins the part to the part DEFINING
+    that point: `PartPiece.pinnedTo` on the base piece, picked up by
+    `applyPatternEdits` as an initial pin (so it moves/rotates with the host
+    — and moving it moves the host too, like every pin; `unpin` works).
+  - **Order** (`evaluateMatchedParts`, used by page `partEval`): a part is
+    evaluated once everything it needs (`matchNeedsOf` = used match
+    variables + f:isMatchPoint args + pinned_to_matchpoint) is provided by
+    already evaluated parts, in rounds — the file order in the pattern does
+    not matter. Leftovers are explained by `explainBlocked`: a CIRCULAR
+    dependency (A uses a match name from B and B one from A, also longer
+    chains) is an ERROR ("Error: … circular match dependency …", bold red
+    box above the plot); otherwise "needs X, which no loaded part defines" /
+    "X (from Y) could not be evaluated". Shop cards also need the match
+    points (`PartInfo.usedMatchPoints` / `definedMatchPoints`).
+  - Verified with the real front + button_placket: placket point 1 = front
+    point 23; moving the front by (10,5) moves the placket with it; a
+    constructed cycle reports the error on both parts.
   - `/api/part-info`: `{file: {title?, partTypes, combinableTypes,
     usedMatchVariables, definedMatchVariables, error?}}`, re-read when
     `partFiles` changes and when a shop opens.
@@ -526,9 +547,26 @@ running (they share `.next` and it corrupts; restart `npm run dev` to recover).
 - page.tsx: one `toolBusy` flag (cut/rotate/merge/specify/lineDelete/drawLine/movePoint/smooth/naming/define) gates all
   `can*` flags and toolbar visibility. Add new tools to it.
 
+- **Marker lines** (lineType `marker`, in the part JSON, via "Specify line"
+  → line type "marker", or "Draw line" → marker):
+  - Markings: ALWAYS shown (unlike aux), drawn DOTTED (0-length dashes,
+    round caps) on the plot, the overlays, the thumbnail and the PDF tiles
+    (`0.9 w [0 2.4]`; circles with lineType marker too). Not part of the
+    outline (`boundarySegments` takes only seam/hem), so no seam allowance;
+    dropped by a cut like aux lines.
+  - A `lineSpec` edit with lineType "marker" also sets the piece's
+    `lineTypes[line] = "marker"` and keeps the old type in
+    `lineTypesBeforeMarker`; a later spec with another type restores it (a
+    JSON marker line becomes "seam"). Making an OUTLINE line a marker opens
+    the outline (no allowance, no cut/rotate) — undo / Edit history restores.
+  - "Specify line" can therefore also pick lines off the outline: markers
+    always, aux lines while shown (aux → marker). A JSON marker line is
+    prefilled as "marker". Allowance type of "marker" = fold-no-allowance (0).
+  - Verified: seam→marker opens the outline, →seam restores (allowance back);
+    aux→marker→fold gives aux again; thumbnail dotted.
 - **Line specs** (`lib/types.ts`):
   - `LineSpec {lineType, allowance, marker}`. The user picks the **line type**
-    (`seam` | `maxi-allowance-hem` | `mini-allowance-hem` | `fold`). The
+    (`seam` | `maxi-allowance-hem` | `mini-allowance-hem` | `fold` | `marker`). The
     **allowance type** is always derived from it with `allowanceTypeOf`:
     fold → `fold-no-allowance`; the others share their name.
   - `ALLOWANCE_MM`: seam 10, maxi 40, mini 7, fold-no-allowance 0 mm. A fold

@@ -58,6 +58,8 @@ interface DrawPath {
   aux: boolean;
   /** Line specified as "fold" (printed dash-dot, not part of the cutting line). */
   fold?: boolean;
+  /** Marker line (printed dotted). */
+  marker?: boolean;
 }
 
 const NUM_RE = /-?\d*\.?\d+(?:[eE][-+]?\d+)?/g;
@@ -87,13 +89,14 @@ function visiblePaths(pieces: PrintPiece[], opts: PrintOptions): DrawPath[] {
       if (aux && !opts.showAuxLines) continue;
       const p = parsePath(d);
       const fold = !aux && pc.geometry.lineSpecs?.[name]?.lineType === "fold";
-      if (p) out.push({ ...p, aux, ...(fold ? { fold } : {}) });
+      const marker = pc.geometry.lineTypes[name] === "marker";
+      if (p) out.push({ ...p, aux, ...(fold ? { fold } : {}), ...(marker ? { marker } : {}) });
     }
     // Circles as four cubic arcs (exact to ~0.03 % of the radius).
     for (const c of Object.values(pc.geometry.circles ?? {})) {
       const aux = c.lineType === "aux";
       if (aux && !opts.showAuxLines) continue;
-      out.push({ ...circleCurves(c.cx, c.cy, c.r), aux });
+      out.push({ ...circleCurves(c.cx, c.cy, c.r), aux, ...(c.lineType === "marker" ? { marker: true } : {}) });
     }
   }
   return out;
@@ -430,10 +433,12 @@ function drawPattern(
   // Pattern (seam) lines: dashed on the tile pages; fold lines long-dash-dot
   // (black); aux lines short dash-dot (grey). The small overview map draws
   // them all as thin solid grey lines instead.
-  const kindOf = (dp: DrawPath) => (dp.aux ? "aux" : dp.fold ? "fold" : "regular");
-  for (const kind of ["aux", "regular", "fold"] as const) {
+  // Marker lines: dotted (0-length dashes with the round caps set above).
+  const kindOf = (dp: DrawPath) => (dp.aux ? "aux" : dp.marker ? "marker" : dp.fold ? "fold" : "regular");
+  for (const kind of ["aux", "regular", "fold", "marker"] as const) {
     if (!paths.some((dp) => kindOf(dp) === kind)) continue; // nothing of this kind
     if (kind === "aux") c.push(`0.6 G ${f(detailed ? 0.4 : 0.25)} w ${detailed ? "[4 1.5 0.8 1.5] 0 d" : "[] 0 d"}`);
+    else if (kind === "marker") c.push(detailed ? "0 G 0.9 w [0 2.4] 0 d" : "0.45 G 0.3 w [0 1.2] 0 d");
     else if (kind === "fold") c.push(detailed ? "0 G 0.6 w [9 2.5 1.2 2.5] 0 d" : "0.45 G 0.3 w [] 0 d");
     else c.push(detailed ? "0 G 0.6 w [4 2.5] 0 d" : "0.45 G 0.3 w [] 0 d");
     for (const dp of paths) {

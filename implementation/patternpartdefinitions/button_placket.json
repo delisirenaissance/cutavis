@@ -1,0 +1,38 @@
+{
+  "part_specific_user_definable_variables": {
+    "placketWidth": {
+      "descriptor":"button placket width",
+      "value": 3,
+      "minvalue": 2,
+      "maxvalue": 7
+    }
+  },
+  "part_type": ["button plucket"],
+  "can_be_combined_with_types": ["upperbody"],
+  "used_match_variables": ["centerFrontLength"],
+  "local_variables": {},
+  "points": {
+     "1": {"x": "5", "y": "0"},
+     "2": {"x": "point(1->x)", "y": "centerFrontLength"},
+     "3": {"x": "point(1->x) + placketWidth", "y": "point(1->y)"}, 
+      "4": {"x": "point(3->x)", "y": "point(2->y)"}
+   },
+  "lines": {
+     "L1": {
+       "lineType": "seam",
+       "linePointReferences": ["1","1","2","2"] 
+     },
+     "L2": {
+       "lineType": "seam",
+       "linePointReferences": ["1","1","3","3"] 
+     },
+     "L3": {
+       "lineType": "seam",
+       "linePointReferences": ["3","3","4","4"] 
+     },
+     "L4": {
+       "lineType": "seam",
+       "linePointReferences": ["2","2","4","4"] 
+     }
+  }
+}

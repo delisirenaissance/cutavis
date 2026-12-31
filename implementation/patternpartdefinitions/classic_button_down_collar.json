@@ -1,0 +1,22 @@
+{
+  "part_specific_user_definable_variables": {},
+  "local_variables": {},
+  "part_type": ["collar"],
+  "can_be_combined_with_types": ["upperbody"],
+  "used_match_variables": ["necklineLengthFront", "necklineLengthBack"],
+  "points": {
+   "1": {"x": "0", "y": "-7"},
+   "2": {"x": "point(1->x) - necklineLengthFront -3", "y": "point(1->y)"}
+   },
+  "lines": {
+    "L1": {
+      "lineType": "aux",
+      "linePointReferences": [
+        "1",
+        "1",
+        "2",
+        "2"
+      ]
+    }
+   }
+}

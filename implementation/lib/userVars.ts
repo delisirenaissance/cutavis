@@ -93,3 +93,17 @@ export function rawUserVarValue(raw: UserVarDef | number | undefined): number | 
   const r = parseUserVar(raw);
   return "spec" in r ? r.spec.value : undefined;
 }
+
+/** Temporary overrides (name → value, e.g. from "Customize pattern") for the
+ *  names this part defines, clamped to the part's own limits. */
+export function customOverridesFor(
+  part: Pick<PartDef, "part_specific_user_definable_variables"> | null | undefined,
+  overrides: Record<string, number>
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  const specs = userVarSpecs(part);
+  for (const [k, v] of Object.entries(overrides)) {
+    if (specs[k] && Number.isFinite(v)) out[k] = clampToSpec(specs[k], v);
+  }
+  return out;
+}

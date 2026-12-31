@@ -1014,7 +1014,7 @@ input.measurement-custom {
 
 /* Inline "name this piece" field in the plot toolbar. */
 .piece-name-input {
-  background: #0f1115;
+  background: #ffffff;
   color: var(--text);
   border: 1px solid var(--accent);
   border-radius: 6px;
@@ -1222,6 +1222,43 @@ input.measurement-custom {
 @keyframes confirm-modal-in {
   from { opacity: 0; transform: translateY(6px) scale(0.98); }
   to   { opacity: 1; transform: none; }
+}
+
+/* "+ Add part" modal: existing part / new part. */
+.add-part-modal {
+  width: 400px;
+  max-width: calc(100vw - 32px);
+}
+
+.add-part-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.add-part-tab {
+  flex: 1;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.add-part-tab.active {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.add-part-source {
+  margin-left: 23px;
+  width: calc(100% - 23px);
 }
 
 /* New / copy pattern modal */
@@ -2000,6 +2037,15 @@ svg {
   background: #e8f0fe;
 }
 
+/* "defined" tag on defined parts in the Define pattern list. */
+.defined-part-tag {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
 /* ── Customize pattern: user variables (descriptor, input, allowed range) ── */
 
 .customize-field label.customize-desc {
@@ -2121,6 +2167,227 @@ svg {
 }
 
 /* ── Phones: canvas full width, edit tools as a bottom icon bar ───────── */
+
+/* ── "Add collar" etc. above the plot (components/PartTypeShop.tsx) ─────── */
+
+.part-type-shop {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.part-type-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.part-type-buttons .btn-secondary.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.part-type-blocked {
+  margin: 0;
+  font-size: 12px;
+  color: var(--error);
+}
+
+.part-type-row {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding: 4px 2px 8px;
+  scroll-snap-type: x proximity;
+}
+
+.part-type-empty {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.part-type-card {
+  flex: 0 0 170px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  overflow: hidden;
+  scroll-snap-align: start;
+  transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+
+.part-type-card:not(.blocked):not(.loaded):hover {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
+}
+
+.part-type-card.loaded {
+  border-color: #3c9a5f;
+}
+
+.part-type-card.blocked {
+  opacity: 0.55;
+}
+
+.part-type-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 0 8px;
+  border: none;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.part-type-pick:disabled {
+  cursor: default;
+}
+
+.part-type-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 110px;
+  background: #fff;
+  border-bottom: 1px solid var(--border);
+}
+
+.part-type-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.part-type-nopreview {
+  font-size: 28px;
+  color: var(--muted);
+}
+
+.part-type-name {
+  padding: 4px 8px 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.part-type-file {
+  padding: 0 8px;
+  font-size: 10px;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.part-type-state {
+  padding: 2px 8px 0;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.part-type-state.ok {
+  color: #3c9a5f;
+  font-weight: 600;
+}
+
+.part-type-state.add {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.part-type-remove {
+  margin: 0 8px 8px;
+}
+
+/* ── Edit history (tailor mode, left panel) ─────────────────────────────── */
+
+.edit-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.edit-history-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.edit-history-row.hover {
+  background: rgba(110, 168, 254, 0.15);
+}
+
+.edit-history-row.skipped .edit-history-text,
+.edit-history-row.skipped .edit-history-icon {
+  opacity: 0.5;
+}
+
+.edit-history-num {
+  flex: 0 0 22px;
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.edit-history-icon {
+  flex: 0 0 16px;
+  text-align: center;
+}
+
+.edit-history-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.edit-history-skip {
+  color: var(--error);
+  font-style: italic;
+}
+
+.edit-history-delete {
+  flex: 0 0 auto;
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0 4px;
+  font-size: 12px;
+  border-radius: 4px;
+}
+
+.edit-history-delete:hover,
+.edit-history-delete:focus-visible {
+  color: #fff;
+  background: var(--error);
+}
+
+.history-restore {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 6px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  font-size: 12px;
+}
 
 @media (max-width: 700px) {
   /* The measurement figure goes below the plot. */

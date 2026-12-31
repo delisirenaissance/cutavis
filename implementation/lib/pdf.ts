@@ -12,6 +12,7 @@
 
 import type { GeometryResult } from "./geometry";
 import { seamAllowanceOutline } from "./allowance";
+import { labelCenter } from "./labelCenter";
 
 export type PaperFormat = "A4" | "A3" | "Letter";
 export type Orientation = "portrait" | "landscape";
@@ -450,9 +451,9 @@ function drawPattern(
   if (!detailed) {
     // Overview map: just the piece labels, small.
     for (const pc of pieces) {
-      const b = pc.geometry.bbox;
-      if (!b) continue;
-      const q = map({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 });
+      const center = labelCenter(pc.geometry);
+      if (!center) continue;
+      const q = map(center);
       const label = pc.name || pc.id;
       c.text(q.x - textW(label, 7) / 2, q.y, 7, label, true, 0.2);
     }
@@ -466,12 +467,13 @@ function drawPattern(
     c.circle(q.x, q.y, 0.06 * scalePt, "f");
     c.text(q.x + 3, q.y + 3, 6, name, false, 0.25);
   }
-  // Piece name at the centre of each piece's bounds (with the technical id
-  // underneath in small grey when a display name is set), else just the id.
+  // Piece name at the centre of each piece's non-aux lines (with the
+  // technical id underneath in small grey when a display name is set), else
+  // just the id.
   for (const pc of pieces) {
-    const b = pc.geometry.bbox;
-    if (!b) continue;
-    const q = map({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 });
+    const center = labelCenter(pc.geometry);
+    if (!center) continue;
+    const q = map(center);
     if (pc.name) {
       c.text(q.x - textW(pc.name, 14) / 2, q.y, 14, pc.name, true, 0.1);
       c.text(q.x - textW(pc.id, 6.5) / 2, q.y - 10, 6.5, pc.id, false, 0.45);

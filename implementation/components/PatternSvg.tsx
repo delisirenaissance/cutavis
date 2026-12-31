@@ -4,9 +4,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { GeometryResult, ResolvedPoint } from "@/lib/geometry";
 import { belongsToPart } from "@/lib/edits";
 import { DefineLayer, type DefineOverlay } from "./DefineLayer";
+import { DrawLineLayer, type DrawLineOverlay } from "./DrawLineLayer";
+import { MovePointLayer, type MovePointOverlay } from "./MovePointLayer";
+import { labelCenter } from "@/lib/labelCenter";
 import {
   snapToBoundary,
   bezierToPath,
+  boundarySegments,
+  extractOuterBoundary,
   bezierAt,
   parsePathBezier,
   buildArcTable,
@@ -114,6 +119,10 @@ interface Props {
   allowances?: Record<string, Vec2[]>;
   /** When set, the "Define part" mode is active (measuring / part preview). */
   define?: DefineOverlay | null;
+  /** When set, the "Draw line" tool is active (place ends, shape the curve). */
+  drawLine?: DrawLineOverlay | null;
+  /** When set, the "Move point" tool is active (drag point handles). */
+  movePoint?: MovePointOverlay | null;
   /** Pinned combinations: piece id → all piece ids moved/rotated with it. */
   groups?: Record<string, string[]>;
   /** Pick mode (e.g. choosing a pin host): a click only selects, no dragging. */
@@ -122,6 +131,14 @@ interface Props {
    *  glow) on every piece derived from `part`. Line fragments keep their
    *  source name (`L12`, `L12#2`), so all of them are highlighted. */
   highlight?: { part: string; line: string | null; point: string | null } | null;
+  /** A click on a piece (mouse down + up without moving it; a drag still
+   *  moves it). */
+  onClickPart?: (id: string) => void;
+  /** Fill the hovered piece (edit mode, no tool active: "click to select"). */
+  hoverSelect?: boolean;
+  /** An outline stretch to highlight (where a defined part's d_n was
+   *  measured), with its label, e.g. "d_1 = 21.0 cm". */
+  measureHighlight?: { points: Vec2[]; label: string } | null;
 }
 
 /** Source line name of a piece's line key: `L12#2` / `L12~x` → `L12`. */
@@ -184,12 +201,47 @@ export function PatternSvg({
   merge = null,
   allowances = {},
   define = null,
+  drawLine = null,
+  movePoint = null,
   groups = {},
   pickOnly = false,
   highlight = null,
+  onClickPart,
+  hoverSelect = false,
+  measureHighlight = null,
 }: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
+  // The drag's latest values, read on mouse-up (state may lag a render).
+  const liveDrag = useRef<DragState | null>(null);
+  // Piece under the pointer (for the hover fill).
+  const [hoverPiece, setHoverPiece] = useState<string | null>(null);
+  // Label position per piece: centre of its non-aux lines.
+  const labelPos = useMemo(() => {
+    const out: Record<string, Vec2 | null> = {};
+    for (const part of parts) out[part.id] = labelCenter(part.geometry);
+    return out;
+  }, [parts]);
+  // Each piece's outer outline as one closed path (hover fill + grab area).
+  const outlinePaths = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const part of parts) {
+      try {
+        const ob = extractOuterBoundary(boundarySegments(part.geometry));
+        if (!ob.ok || ob.loop.length === 0) continue;
+        const [first] = ob.loop;
+        let d = `M ${first.bezier[0].x} ${first.bezier[0].y}`;
+        for (const seg of ob.loop) {
+          const [, c1, c2, e] = seg.bezier;
+          d += ` C ${c1.x} ${c1.y} ${c2.x} ${c2.y} ${e.x} ${e.y}`;
+        }
+        out[part.id] = d + " Z";
+      } catch {
+        /* no closed outline → no fill */
+      }
+    }
+    return out;
+  }, [parts]);
   const [mergeHover, setMergeHover] = useState<string | null>(null);
   // Snapped point under the cursor while placing cut points.
   const [cutHover, setCutHover] = useState<Vec2 | null>(null);
@@ -264,28 +316,29 @@ export function PatternSvg({
     }
 
     function onMove(e: MouseEvent) {
+      const d = liveDrag.current;
+      if (!d) return;
       const upp = geomUnitsPerPixel();
-      const dxPx = e.clientX - drag!.startClientX;
-      const dyPx = e.clientY - drag!.startClientY;
-      setDrag((d) =>
-        d
-          ? {
-              ...d,
-              dx: dxPx * upp,
-              dy: dyPx * upp,
-              moved: d.moved || Math.abs(dxPx) + Math.abs(dyPx) > 3,
-            }
-          : d
-      );
+      const dxPx = e.clientX - d.startClientX;
+      const dyPx = e.clientY - d.startClientY;
+      const next = {
+        ...d,
+        dx: dxPx * upp,
+        dy: dyPx * upp,
+        moved: d.moved || Math.abs(dxPx) + Math.abs(dyPx) > 3,
+      };
+      liveDrag.current = next;
+      setDrag(next);
     }
 
+    // Moved → a move edit; not moved → a click on the piece.
     function onUp() {
-      setDrag((d) => {
-        if (d && d.moved && (d.dx !== 0 || d.dy !== 0)) {
-          onMovePart(d.id, d.dx, d.dy);
-        }
-        return null;
-      });
+      const d = liveDrag.current;
+      liveDrag.current = null;
+      setDrag(null);
+      if (!d) return;
+      if (d.moved && (d.dx !== 0 || d.dy !== 0)) onMovePart(d.id, d.dx, d.dy);
+      else if (!d.moved) onClickPart?.(d.id);
     }
 
     window.addEventListener("mousemove", onMove);
@@ -302,12 +355,14 @@ export function PatternSvg({
   function startDrag(e: React.MouseEvent, id: string) {
     // Selecting and moving parts is only allowed in edit-mode, and never while
     // a cut/rotation/merge is being drawn (their layers handle the pointer then).
-    if (!editMode || cut || rotate || merge || define) return;
+    if (!editMode || cut || rotate || merge || define || drawLine || movePoint) return;
     e.preventDefault();
     e.stopPropagation();
     onSelectPart(id);
     if (pickOnly) return; // picking, not moving
-    setDrag({ id, startClientX: e.clientX, startClientY: e.clientY, dx: 0, dy: 0, moved: false });
+    const d = { id, startClientX: e.clientX, startClientY: e.clientY, dx: 0, dy: 0, moved: false };
+    liveDrag.current = d;
+    setDrag(d);
   }
 
   // Convert a client-pixel position to geometry coordinates, accounting for the
@@ -517,7 +572,7 @@ export function PatternSvg({
         width={w}
         height={h}
         fill={editMode ? "#ffffcc" : "transparent"}
-        onMouseDown={editMode && !cut && !rotate && !merge && !define ? () => onSelectPart(null) : undefined}
+        onMouseDown={editMode && !cut && !rotate && !merge && !define && !drawLine && !movePoint ? () => onSelectPart(null) : undefined}
       />
 
       {parts.map((part) => {
@@ -553,10 +608,27 @@ export function PatternSvg({
             key={part.id}
             transform={transform}
             onMouseDown={(e) => startDrag(e, part.id)}
+            onMouseEnter={() => setHoverPiece(part.id)}
+            onMouseLeave={() => setHoverPiece((h) => (h === part.id ? null : h))}
             style={{
               cursor: pickOnly ? "pointer" : editMode && !rotate ? (isDragging ? "grabbing" : "grab") : "default",
             }}
           >
+            {/* The piece's area: grabbable in edit mode (not just its lines),
+                and filled while hovered when a click would select it. */}
+            {outlinePaths[part.id] && (
+              <path
+                d={outlinePaths[part.id]}
+                fillRule="evenodd"
+                fill={
+                  hoverSelect && !drag && hoverPiece === part.id
+                    ? "rgba(255, 72, 194, 0.18)"
+                    : "transparent"
+                }
+                stroke="none"
+                pointerEvents={editMode ? "fill" : "none"}
+              />
+            )}
             {/* Seam allowance (cutting line) around the piece. */}
             {allowances[part.id] && (
               <polygon
@@ -649,12 +721,13 @@ export function PatternSvg({
               />
             )}
 
-            {/* Piece label at the centre of its bounds: the display name in
-                bold, or the id in a muted grey when the piece has no name. */}
-            {g.bbox && (
+            {/* Piece label at the centre of its non-aux lines (labelCenter):
+                the display name in bold, or the id in a muted grey when the
+                piece has no name. */}
+            {labelPos[part.id] && (
               <text
-                x={(g.bbox.minX + g.bbox.maxX) / 2}
-                y={(g.bbox.minY + g.bbox.maxY) / 2}
+                x={labelPos[part.id]!.x}
+                y={labelPos[part.id]!.y}
                 textAnchor="middle"
                 dominantBaseline="middle"
                 fontSize={unit * (part.name ? 4.6 : 3.4)}
@@ -882,6 +955,37 @@ export function PatternSvg({
 
       {/* ── Define-line overlay (measuring on any outline + part preview) ── */}
       {define && <DefineLayer overlay={define} box={{ x, y, w, h }} unit={unit} toGeom={clientToGeom} />}
+
+      {/* ── Measurement stretch of a defined part (d_n) ── */}
+      {measureHighlight && measureHighlight.points.length > 1 && (() => {
+        const pts = measureHighlight.points;
+        const a = pts[0], b = pts[pts.length - 1];
+        const mid = pts[Math.floor(pts.length / 2)];
+        const d = pts.map((q, i) => `${i ? "L" : "M"} ${q.x} ${q.y}`).join(" ");
+        const fs = unit * 3.2;
+        const tw = measureHighlight.label.length * fs * 0.56 + unit * 2;
+        return (
+          <g pointerEvents="none">
+            <path d={d} fill="none" stroke="#ffffff" strokeWidth={unit * 4.2} strokeLinecap="round" strokeLinejoin="round" opacity={0.9} />
+            <path d={d} fill="none" stroke="#8e24aa" strokeWidth={unit * 2.4} strokeLinecap="round" strokeLinejoin="round" />
+            {[a, b].map((q, i) => (
+              <rect key={i} x={q.x - unit * 1.8} y={q.y - unit * 1.8} width={unit * 3.6} height={unit * 3.6}
+                transform={`rotate(45 ${q.x} ${q.y})`} fill="#8e24aa" stroke="#fff" strokeWidth={unit * 0.5} />
+            ))}
+            <rect x={mid.x - tw / 2} y={mid.y - fs * 2.3} width={tw} height={fs * 1.5} rx={fs * 0.3}
+              fill="#8e24aa" opacity={0.92} />
+            <text x={mid.x} y={mid.y - fs * 1.15} fontSize={fs} fill="#fff" textAnchor="middle" fontWeight={600}>
+              {measureHighlight.label}
+            </text>
+          </g>
+        );
+      })()}
+
+      {/* ── Draw-line overlay (place the ends on lines, shape the curve) ── */}
+      {drawLine && <DrawLineLayer overlay={drawLine} box={{ x, y, w, h }} unit={unit} toGeom={clientToGeom} />}
+
+      {/* ── Move-point overlay (drag point handles) ── */}
+      {movePoint && <MovePointLayer overlay={movePoint} unit={unit} toGeom={clientToGeom} />}
 
       {/* ── Rotate overlay ──────────────────────────────────────────────────
           Same capture-layer approach: pick a center on a seam, then click-hold

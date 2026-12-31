@@ -55,6 +55,38 @@ running (they share `.next` and it corrupts; restart `npm run dev` to recover).
   - Variables used ONLY inside x&y arguments are not in `collectVariables`, so
     an undefined one is reported as an error ("undefined variable") instead of
     silently becoming 0.
+- **Match variables + part types** (`lib/matchVariables.ts`):
+  - A line with `"definingMatchVariable": "necklineLengthFront"` defines that
+    variable = the arc length of the line as drawn in the part's BASE
+    geometry (all keys of its kind, so arcs count whole; a hidden line
+    defines nothing; first definer wins).
+  - `"used_match_variables": [...]`: the part is evaluated only when the
+    loaded parts define ALL of them; they are then in its scope by name (only
+    the ones it lists). Otherwise its `base` is null, it is not drawn (not in
+    plotPieces / PDF / thumbnail), and `missingMatch` lists what is missing
+    (red note above the plot). page `partEval` evaluates in rounds, so a
+    consumer may define further match variables. Verified on the shirt: the
+    collar appears only with front + back; size 38 → 12.31 / 7.73 cm.
+  - `"part_type"` and `"can_be_combined_with_types"` (also accepted:
+    `can_be_combined_with_part_types`; string or list). Every type a loaded
+    part can be combined with gets an "＋ Add <type>" button above the plot
+    (`components/PartTypeShop.tsx`, for everyone), if some part file has that
+    type. It opens a horizontally scrollable row of cards (one per part file
+    of the type, preview rendered with the current measurements via
+    `buildThumbnailSvg`; aux lines if nothing else). A card is addable only
+    if its used match variables are defined (else "Needs X (from <part>)");
+    loaded ones show "✓ In pattern" + Remove (`handleShopRemove`, confirms
+    if edits would be dropped).
+  - `/api/part-info`: `{file: {title?, partTypes, combinableTypes,
+    usedMatchVariables, definedMatchVariables, error?}}`, re-read when
+    `partFiles` changes and when a shop opens.
+  - **After saving parts** (`saveAll`): the saved parts' metadata is set at
+    once from their text (`partInfoOf`), then re-read from disk; the shop
+    re-fetches its preview texts. A changed part_type / combinable list
+    (`partTypeChange` saved vs. new text) is reported in the save message,
+    e.g. "front: part type +top; combinable with +skirt". Buttons use the
+    LIVE JSON for combinable types but the SAVED files for which parts have a
+    type, so a new part_type is offered only once it is saved.
 - **User variables** (`part_specific_user_definable_variables`,
   `lib/userVars.ts`): each entry is a number OR a struct
   `{ "descriptor", "value", "minvalue"?, "maxvalue"? }` (keys
@@ -66,13 +98,22 @@ running (they share `.next` and it corrupts; restart `npm run dev` to recover).
     [min, max]. Unusable entries / out-of-range values are reported as
     `user variable <name>` errors (`userVarErrors`).
   - "Customize pattern" shows the descriptor (variable name as tooltip in
-    tailor mode), the allowed range next to the input, a red input when out of
-    range; the input has min/max and is clamped back on blur. A name defined by
-    several parts: value/descriptor from the first, limits = the narrowest
-    combined range; a change updates all of them.
+    tailor mode), a red input when out of range; the input has min/max and is
+    clamped back on blur. A name defined by several parts: value/descriptor
+    from the first, limits = the narrowest combined range.
+  - **Customize changes are TEMPORARY** (`customOverrides` name → value, page
+    state only): applied on top of the defaults in `partEntries` via
+    `customOverridesFor` (only names the part defines, clamped to THAT
+    part's limits). They never touch the part JSON (so nothing becomes
+    unsaved and "Save & done" can't write them), aren't persisted, and are
+    cleared by `handleLoadPattern` and `openPattern` (after its confirm) —
+    returning to the start page and reopening, or a browser reload, shows the
+    definition's values. A changed input is green (tooltip = the pattern's
+    value); "↺ Reset to pattern values" clears all. The PDF and the
+    thumbnail use what is on screen, i.e. include current overrides.
   - `setUserVariableInText` (partText.ts) patches a plain number OR a
     struct's "value" in place (bracket/string-aware scan; verified by
-    re-parsing). Fallback stringify keeps the struct (`{...old, value}`).
+    re-parsing). No longer used by Customize; kept for programmatic edits.
 - **Part JSON text is kept verbatim** (load, editor, save API, Customize
   pattern): never `JSON.parse` → `JSON.stringify` it, since JS puts
   integer-like keys ("1", "10") first and reorders points like "3b".
@@ -136,6 +177,16 @@ running (they share `.next` and it corrupts; restart `npm run dev` to recover).
     it and enters edit mode — via the `editAfterCreate` effect, because
     calling `enterPatternEdit` after the awaits would persist the OLD
     pattern's state from the stale closure.
+  - **New part** ("+ Add part" in Define pattern → `AddPartModal` tab "New
+    part"; `handleCreatePart`): name = file name (`[\w-]+`, must not
+    exist), "From scratch" (`EMPTY_PART_TEXT`: the four sections, empty) or
+    "From a copy of" a part file (its raw text, byte-identical). Created at
+    once via `PUT /api/parts/<name>?create=1` (409 if it exists, flag `wx`),
+    added to the pattern, then opened in edit-part mode on the JSON tab via
+    the `editNewPart` effect → `requestPartEdit(name, undefined, "json")`
+    (so the save prompt for the previously edited part still applies;
+    `startPartEdit`/`requestPartEdit` take the tab, kept in `switchTabRef`
+    across the prompt). Tab "Existing part" = the old add-a-file behaviour.
   - **`name` = display title** (hand-edited in the JSON; no editor UI). Used on
     the start-page cards, the canvas header and the PDF (document title,
     overview heading, tile footers, download file name). Fallback = file name.
@@ -246,7 +297,9 @@ running (they share `.next` and it corrupts; restart `npm run dev` to recover).
 `PatternEdit` = `translate{part,dx,dy}` | `rotate{part,center:SplitAnchor,angle(rad)}`
 | `split{part,from:SplitAnchor,to:SplitAnchor,bow?:CutBow}` |
 `merge{partA,lineA,partB,lineB}` | `lineSpec{part,line,allowance,marker}` |
-`smooth{part,lines[]}` | `deleteLine{part,line}`.
+`smooth{part,lines[]}` | `deleteLine{part,line}` |
+`drawLine{part,name,from,to,bow?,lineType}` |
+`movePoint{part,at:{line,end},dx,dy,mode,ref}`.
 
 - **Smooth** (`lib/smooth.ts`):
   - `findSmoothRun` orders the picked lines along the outer outline and
@@ -298,7 +351,9 @@ running (they share `.next` and it corrupts; restart `npm run dev` to recover).
     `pieceLabel(p)` for "name or id". An empty or blank name removes the name.
   - Cut children inherit `"<name> (n)"`. A merge gets `"<A> + <B>"` (ids for
     unnamed sides) when either side is named.
-  - Shown as a label at the piece's bbox centre: on the plot (bold name, or the
+  - Shown as a label at `labelCenter(g)` (lib/labelCenter.ts: centre of the
+    bounds of the NON-aux lines and circles, sampled; whole bbox only if there
+    are none) — same spot on the plot, the PDF tiles and the PDF overview map: on the plot (bold name, or the
     id in muted grey) and in the PDF (14 pt name with the 6.5 pt id under it,
     or a 10 pt id). The PDF overview lists them on the map and in "Parts:".
     The Pattern-tab lists show "id — name".
@@ -329,9 +384,26 @@ running (they share `.next` and it corrupts; restart `npm run dev` to recover).
     `variableValues` (re-runs on measurement changes); relative d_n are
     re-measured on the pieces as they are at that point of the history.
     Scope = vars < part_specific vars < d values; unknown names → 0.
-  - Defined parts aren't loaded files: `rootPartOf` → null. They aren't listed
-    in the Pattern-tab part lists and aren't JSON-editable after saving
-    (undo + redefine).
+  - Defined parts aren't loaded files (`rootPartOf(id, loadedFiles)` → null),
+    but they ARE edit targets: page `definedParts` (ids of definePart edits)
+    + `loadedFiles` = `editUnits`, listed in "Define pattern" (tag
+    "defined"), editable in edit-part mode (`activeDefinedEdit`; tools work
+    on their pieces). Their JSON tab edits the edit's `def`
+    (`setDefinedPartText`: valid JSON object → replaces `def`, saved with
+    the pattern; the typed text lives in `definedTexts` and is shown only
+    while it still matches the stored def, so undo shows the restored one).
+    ✕ removes the definePart edit and every edit touching its pieces.
+    **Its measurements**: while a defined part is edited, a "Measurement"
+    dropdown (edit-highlight block, `definedMeasures`, `hlMeasure`) lists its
+    d_n with the value the part uses (re-measured on the pieces as they were
+    at the definePart edit: `applyPatternEdits(basePieces, edits.slice(0, i))`)
+    — "fixed value" for absolute ones, "along <piece>" for relative ones. The
+    chosen relative one's outline stretch (`measureSection` in
+    definePart.ts, same rules as `measureRelative`) is drawn in purple with
+    diamonds and a "d_1 = 20.6 cm" label (PatternSvg `measureHighlight`), on
+    the CURRENT piece if it still exists, else on the piece as it was then
+    (noted below the dropdown).
+    `unitOfPiece`: a loaded file wins over a defined part (merged pieces).
 - **Relative moves** (`translate{…, rel?: RelativeMove}`, `lib/relativeMove.ts`):
   - A move stores, besides the absolute `dx/dy`, an anchor pair: the moved
     part's `lineA` at `tA` = 0.5 (middle) and the other part's `lineB` at
@@ -400,7 +472,58 @@ running (they share `.next` and it corrupts; restart `npm run dev` to recover).
     line of every piece, aux lines only while shown). Picking highlights the
     line + its group; "⌫ Delete line" commits and stays in the mode; "Done"
     leaves it.
-- page.tsx: one `toolBusy` flag (cut/rotate/merge/specify/lineDelete/smooth/naming/define) gates all
+- **Draw line** (`drawLine` edit, `lib/drawLine.ts`, overlay
+  `components/DrawLineLayer.tsx`):
+  - Both ends are `SplitAnchor`s on lines of ONE piece (t along the line's
+    definition direction), so the line follows resizes. Shape = cubic Bézier
+    with a chord-relative `CutBow` (as curved cuts; none = straight
+    `[A,A,B,B]`). Name `D1`, `D2`… (stored; the next free one if taken —
+    not `#n`, which would make lineKind group them). lineType
+    seam / hem / aux. Skipped if an anchor line is missing or both ends
+    coincide.
+  - UI "✏ Draw line" (`drawLine` state, in `toolBusy`): click start, then
+    end (end restricted to the start's piece). "Snap to line ends" (default
+    on, `drawSnap`): `snapToLineEnd` (t = 0 / 1, radius 6·unit); off:
+    `snapToLinePoint` (any t, radius 4·unit, sampled + golden-section
+    refined). Aux lines are targets only while shown. Then the ends (re-
+    snapped, kept on the other end's piece) and two hollow control points
+    are draggable (window listeners); Straighten / Start over / "✏ Draw
+    line now" (commits, stays in the tool) / Done.
+- **Move point** (`movePoint` edit, `lib/movePoint.ts`, overlay
+  `components/MovePointLayer.tsx`):
+  - Movable = start/end points of VISIBLE (non-aux) lines; the point is
+    stored as `at {line, end 0|1}`. Moving moves the end of EVERY line
+    ending there (aux too) plus that end's neighbouring control point (curves
+    keep their shape, straight lines stay straight), and named points on it.
+  - `ref` = width/height of the attached visible lines at commit time. Replay:
+    ratioX/Y = MAX over ref lines of current/stored width/height (extent
+    < 1e-3 cm ignored; none → 1). mode `relative` ("fully relative",
+    default) scales dx and dy, `relativeX` only dx, `relativeY` only dy,
+    `absolute` neither. Verified with the 130 % / 105 % example (→ 130 %).
+  - UI "✥ Move point" (`movePointActive`, in `toolBusy`; mode dropdown,
+    `movePointMode`): handles on the movable points of the EDITED part's
+    pieces; dragging shows the changed lines dashed orange + Δx/Δy, release
+    commits (a click without moving does nothing). Part dragging is off
+    while the tool is active.
+- **Edit history** (tailor mode, left-panel section "Edit history", hint =
+  count + how many have no effect; `lib/editLabels.ts` `describeEdit` /
+  `editParts`):
+  - One row per edit (number, icon, description with piece names), in replay
+    order. `applyPatternEdits(bases, edits, vars, applied)` fills
+    `applied[i] = false` for every edit it skips (missing piece/line,
+    degenerate cut, failed smooth/move/draw/delete-line, delete of a missing
+    piece, unpin without pin); page `editApplied` (from the `plotEval` memo).
+    Such rows are dimmed with "— no effect".
+  - ✕ deletes ONE edit anywhere (`handleDeleteEdit`, cancels an active
+    tool); later edits stay and may then have no effect. "↶ Restore" re-inserts
+    the last deleted one at its index, only while the history is unchanged
+    since (`removedEdit.after === edits`). Works in and out of edit mode
+    (saving needs edit mode → Save & done).
+  - Hovering a row highlights its (first) piece on the plot
+    (`historyHoverPart` → PatternSvg `highlightedPart`).
+  - Verified on saddleSkirt.json (size 38): the one-dart edits 10–12, 15, 21
+    report no effect; without the cut (#2), 21 edits have no effect.
+- page.tsx: one `toolBusy` flag (cut/rotate/merge/specify/lineDelete/drawLine/movePoint/smooth/naming/define) gates all
   `can*` flags and toolbar visibility. Add new tools to it.
 
 - **Line specs** (`lib/types.ts`):
@@ -638,7 +761,8 @@ leaves it.
     - Left panel: Measurements (collapsed by default, hint = measurement set),
       "Customize pattern" (always shown, NOT tailor-only; the
       `part_specific_user_definable_variables` of all loaded parts, one entry
-      per name, `customVars`; a change updates every part defining it) and
+      per name, `customVars`; changes are temporary overrides, see User
+      variables) and
       Display (tailor only).
     - In pattern edit mode only, "Define pattern" (opened when edit mode is
       entered): one row per loaded part with "✎ Edit" (the edited part shows
@@ -659,6 +783,13 @@ leaves it.
       the first loaded part) whenever it is off, so entering edit mode,
       removing the edited part or loading a pattern (`stopPartEdit`, which
       also cancels tools and the selection) re-enter it automatically.
+      **Clicking a piece on the plot** (mouse down + up without moving;
+      PatternSvg `onClickPart`, `liveDrag` ref) with no tool active edits
+      the part it belongs to (`handlePlotClick` → `unitOfPiece` →
+      `requestPartEdit(unit, piece)`, the piece gets selected); a drag still
+      moves it. While no tool is active (`hoverSelect`), the hovered piece is
+      filled (its outer outline path, which also makes the interior
+      grabbable in edit mode).
       Another part's "✎ Edit" goes through `requestPartEdit`: if the edited
       part changed since `startPartEdit` (`partEditBaseline` ref: its JSON
       text + the edit history) and something is unsaved, the
@@ -724,7 +855,7 @@ leaves it.
   + `canvas-wrap`). It contains:
   - the tool buttons, generated from the `editTools` array (icon, label,
     onClick, enabled, active, title, danger?): Cut, Rotate, Merge, Specify,
-    Delete line, Smooth, Define, Name, Delete;
+    Move point, Draw line, Delete line, Smooth, Define, Name, Delete;
   - ↶ Undo (now only in edit mode);
   - `edit-options`: the ACTIVE tool's controls (Cut now / sub-mode switches /
     Apply / Merge now + merge tolerances / name field …), stacked vertically.

@@ -15,6 +15,7 @@ import { collectVariables, evaluatePart, type GeometryResult } from "./geometry"
 import {
   arcAt,
   arcDistance,
+  arcPolyline,
   boundarySegments,
   buildArcTable,
   extractOuterBoundary,
@@ -22,6 +23,7 @@ import {
   parsePathBezier,
   bezierAt,
   type SplitAnchor,
+  type Vec2,
 } from "./split";
 import type { Measurements, PartDef } from "./types";
 import { userVarValues } from "./userVars";
@@ -53,6 +55,20 @@ export const measureName = (n: number) => `d_${n}`;
  * Null if the outline or an anchor line can't be resolved.
  */
 export function measureRelative(g: GeometryResult, from: SplitAnchor, to: SplitAnchor, long?: boolean): number | null {
+  return measureSection(g, from, to, long)?.length ?? null;
+}
+
+/**
+ * The outline stretch a relative measurement runs along (same rules as
+ * measureRelative): its length and a polyline from `from` to `to` (for
+ * highlighting it on the plot). Null if it can't be resolved.
+ */
+export function measureSection(
+  g: GeometryResult,
+  from: SplitAnchor,
+  to: SplitAnchor,
+  long?: boolean
+): { length: number; points: Vec2[] } | null {
   const ob = extractOuterBoundary(boundarySegments(g));
   if (!ob.ok) return null;
   const tab = buildArcTable(ob.loop);
@@ -66,8 +82,11 @@ export function measureRelative(g: GeometryResult, from: SplitAnchor, to: SplitA
   const s1 = arcPos(from);
   const s2 = arcPos(to);
   if (s1 == null || s2 == null) return null;
-  const short = arcDistance(tab, s1, s2).dist;
-  return long ? tab.total - short : short;
+  const { dist: short, dir } = arcDistance(tab, s1, s2);
+  // The long way runs the other direction round the loop.
+  const length = long ? tab.total - short : short;
+  const d = long ? (-dir as 1 | -1) : dir;
+  return { length, points: arcPolyline(tab, s1, length, d) };
 }
 
 /** Current values of the measurements, by name (relative ones re-measured on

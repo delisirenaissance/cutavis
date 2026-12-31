@@ -45,6 +45,9 @@ export interface LineDef {
   /** Alternative to linePointReferences: an arc of a circle. */
   circleDefinition?: CircleArcDef;
   mergeLineAliasInOtherPartalPattern?: string;
+  /** The length of this line defines a match variable of that name, usable by
+   *  other parts that list it in `used_match_variables` (lib/matchVariables.ts). */
+  definingMatchVariable?: string;
 }
 
 /** A line drawn as a circle arc: centre `centerPoint`, radius = distance to
@@ -96,6 +99,16 @@ export interface PartDef {
   lines: Record<string, LineDef>;
   /** Optional circles (e.g. a button-hole eye or a button-size marking). */
   circles?: Record<string, CircleDef>;
+  /** Display title of the part. */
+  name?: string;
+  /** Part types this part is (e.g. ["collar"]) and types it can be combined
+   *  with (→ "Add collar" above the plot). See lib/matchVariables.ts. */
+  part_type?: string | string[];
+  can_be_combined_with_types?: string | string[];
+  can_be_combined_with_part_types?: string | string[];
+  /** Match variables this part needs; it is rendered only if loaded parts
+   *  define all of them. */
+  used_match_variables?: string | string[];
 }
 
 export type Measurements = Record<string, number>;

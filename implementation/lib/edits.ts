@@ -26,6 +26,8 @@ import { splitGeometry, resolveAnchorPoint, mergeGeometryPair, type CutBow, type
 import { allowanceTypeOf, type AllowanceType, type LineSpec, type LineType, type MergeMarker } from "./types";
 import { smoothGeometry } from "./smooth";
 import { deleteLineFromGeometry } from "./deleteLine";
+import { drawLineOnGeometry, type DrawLineEdit } from "./drawLine";
+import { applyMovePoint, type MovePointEdit } from "./movePoint";
 import { resolveRelativeMove, type RelativeMove } from "./relativeMove";
 import { partContains, pinDelta, refPoint } from "./pin";
 import { evaluateDefinedPart, measureValues, type PartMeasure } from "./definePart";
@@ -84,6 +86,12 @@ export type PatternEdit =
    *  key; connected keys of the same line (e.g. the segments of a circle arc)
    *  go with it (lib/deleteLine.ts). Skipped if the piece lacks the line. */
   | { type: "deleteLine"; part: string; line: string }
+  /** Draw a new line (cubic Bézier) between two anchors on lines of a piece
+   *  (lib/drawLine.ts). Skipped if an anchor's line is missing. */
+  | DrawLineEdit
+  /** Move a start/end point of visible lines (lib/movePoint.ts), with the
+   *  offset scaled by the attached lines' growth depending on `mode`. */
+  | MovePointEdit
   /** Pin a part (e.g. a button hole) to its host part: it is re-placed
    *  relative to `anchor` on the host (+ `offset`) on every replay, and
    *  moves/rotations of either part apply to the whole combination. */
@@ -309,7 +317,15 @@ export function migrateEdits(edits: PatternEdit[]): PatternEdit[] {
  * current geometry, is skipped (graceful degradation, like unknown edit types).
  * `vars` (body measurements etc.) is the formula scope for defined parts.
  */
-export function applyPatternEdits(bases: PartPiece[], edits: PatternEdit[], vars: Measurements = {}): PartPiece[] {
+/** `applied` (optional, filled in): applied[i] is false if edit i was skipped
+ *  (its piece / line is missing, the cut is degenerate, …), i.e. it currently
+ *  has no effect. Used by the edit-history list. */
+export function applyPatternEdits(
+  bases: PartPiece[],
+  edits: PatternEdit[],
+  vars: Measurements = {},
+  applied?: boolean[]
+): PartPiece[] {
   const pieces = new Map<string, GeometryResult>();
   for (const b of bases) pieces.set(b.id, b.geometry);
   // Display names by piece id. Cut children inherit "<name> (n)", a merge
@@ -356,7 +372,9 @@ export function applyPatternEdits(bases: PartPiece[], edits: PatternEdit[], vars
     }
   };
 
-  for (const e of edits) {
+  for (let i = 0; i < edits.length; i++) {
+    const e = edits[i];
+    if (applied) applied[i] = false;
     if (e.type === "translate") {
       const g = pieces.get(e.part);
       if (!g) continue;
@@ -415,7 +433,8 @@ export function applyPatternEdits(bases: PartPiece[], edits: PatternEdit[], vars
       const g = pieces.get(e.part);
       if (!g) continue;
       const sm = smoothGeometry(g, e.lines);
-      if (sm) pieces.set(e.part, sm); // lines no longer consecutive/present → skip
+      if (!sm) continue; // lines no longer consecutive/present → skip
+      pieces.set(e.part, sm);
     } else if (e.type === "lineSpec") {
       const g = pieces.get(e.part);
       if (!g || !(e.line in g.paths)) continue; // line gone → nothing to specify
@@ -438,15 +457,30 @@ export function applyPatternEdits(bases: PartPiece[], edits: PatternEdit[], vars
       pieces.set(e.part, g);
       if (e.name?.trim()) names.set(e.part, e.name.trim());
     } else if (e.type === "delete") {
+      const had = pieces.has(e.part);
       pieces.delete(e.part);
       names.delete(e.part);
       pins.delete(e.part);
       for (const [child, host] of [...pins.entries()]) if (host === e.part) pins.delete(child);
+      if (!had) continue;
+    } else if (e.type === "movePoint") {
+      const g = pieces.get(e.part);
+      if (!g) continue;
+      const next = applyMovePoint(g, e);
+      if (!next) continue; // anchor line gone → skip
+      pieces.set(e.part, next);
+    } else if (e.type === "drawLine") {
+      const g = pieces.get(e.part);
+      if (!g) continue;
+      const next = drawLineOnGeometry(g, e);
+      if (!next) continue; // anchor line gone → skip
+      pieces.set(e.part, next);
     } else if (e.type === "deleteLine") {
       const g = pieces.get(e.part);
       if (!g) continue;
       const next = deleteLineFromGeometry(g, e.line);
-      if (next) pieces.set(e.part, next); // line gone → skip
+      if (!next) continue; // line gone → skip
+      pieces.set(e.part, next);
     } else if (e.type === "pin") {
       const child = pieces.get(e.part);
       const host = pieces.get(e.host);
@@ -460,8 +494,10 @@ export function applyPatternEdits(bases: PartPiece[], edits: PatternEdit[], vars
       }
       pins.set(e.part, e.host);
     } else if (e.type === "unpin") {
+      if (!pins.has(e.part)) continue;
       pins.delete(e.part);
     }
+    if (applied) applied[i] = true;
   }
 
   return [...pieces.entries()].map(([id, geometry]) => {

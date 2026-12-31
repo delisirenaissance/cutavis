@@ -30,6 +30,8 @@
       "maxvalue": 100
     }
   },
+  "part_type": ["upperbody"],
+  "can_be_combined_with_types": ["collar", "skirt", "button plucket"],
   "local_variables": {
     "AlT_Zg": "1",
     "RueB_Zg": "0.85",
@@ -426,6 +428,7 @@
     },
     "L22": {
       "lineType": "seam",
+      "definingMatchVariable": "necklineLengthFront",
       "linePointReferences": [
         "6b",
         "25",
@@ -528,6 +531,7 @@
     },
     "L42":{
      "lineType":"seam",
+     "definingMatchVariable": "centerFrontLength",
      "linePointReferences": ["23","23","32","32"]
     },
     "L43":{

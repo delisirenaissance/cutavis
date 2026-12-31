@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { collectVariables, evaluatePart, mergeGeometries, type GeometryResult } from "@/lib/geometry";
 import { samplePart } from "@/lib/samplePart";
-import { checkedPartText, setUserVariableInText } from "@/lib/partText";
+import { checkedPartText } from "@/lib/partText";
 import {
   MEASUREMENT_SETS,
   MEASUREMENT_SET_NAMES,
@@ -32,6 +32,9 @@ import {
 import { seamAllowanceOutline } from "@/lib/allowance";
 import { findSmoothRun, fitCubicToChain, SMOOTH_SKIP_MAX_CM } from "@/lib/smooth";
 import { lineDeleteGroup, lineKindOf } from "@/lib/deleteLine";
+import { drawnLineBezier, nextDrawnLineName, type DrawnLineType, type LineHit } from "@/lib/drawLine";
+import { attachedLines, movablePoints, MOVE_POINT_MODES, type MovePointMode } from "@/lib/movePoint";
+import type { MovePointHandle } from "@/components/MovePointLayer";
 import { relativeMoveAfterDrag, relativeMoveForLines } from "@/lib/relativeMove";
 import { pinPlacement } from "@/lib/pin";
 import {
@@ -41,6 +44,7 @@ import {
   parsePartDef,
   placementRightOf,
   rectangleTemplate,
+  measureSection,
   type PartMeasure,
 } from "@/lib/definePart";
 import type { DefineMeasured } from "@/components/DefineLayer";
@@ -79,9 +83,21 @@ import { NewPatternModal } from "@/components/NewPatternModal";
 import type { PatternImageInfo } from "@/components/PatternShop";
 import { renderThumbnailPng } from "@/lib/thumbnail";
 import { usedMeasurements } from "@/lib/usedVariables";
-import { clampToSpec, userVarErrors, userVarSpecs, userVarValues, type UserVarSpec } from "@/lib/userVars";
+import { clampToSpec, customOverridesFor, userVarErrors, userVarSpecs, userVarValues, type UserVarSpec } from "@/lib/userVars";
+import {
+  combinableTypesOf,
+  matchValuesFromGeometry,
+  describePartTypeChange,
+  missingMatchVariables,
+  partInfoOf,
+  partTypeChange,
+  usedMatchVariablesOf,
+  type PartInfo,
+} from "@/lib/matchVariables";
 import { PrintModal } from "@/components/PrintModal";
 import { PatternShop } from "@/components/PatternShop";
+import { PartTypeShop } from "@/components/PartTypeShop";
+import { describeEdit, editParts } from "@/lib/editLabels";
 import { Collapsible } from "@/components/Collapsible";
 import { TailorSwitch } from "@/components/TailorSwitch";
 import { buildPatternPdf, type PrintSettings } from "@/lib/pdf";
@@ -113,6 +129,15 @@ type VariableSets = Record<string, string>;
 const DEFAULT_SET = MEASUREMENT_SET_NAMES[0];
 const DEFAULT_PART_FILE = "skirt";
 
+// A new part "from scratch": the part-file sections, all empty.
+const EMPTY_PART_TEXT = `{
+  "part_specific_user_definable_variables": {},
+  "local_variables": {},
+  "points": {},
+  "lines": {}
+}
+`;
+
 function defaultVariableSets(): VariableSets {
   return Object.fromEntries(MEASUREMENT_VARIABLE_NAMES.map((n) => [n, DEFAULT_SET]));
 }
@@ -129,6 +154,16 @@ export default function Home() {
   const [displayOpen, setDisplayOpen] = useState(false);
   const [defineSectionOpen, setDefineSectionOpen] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  // "Edit history" (tailor mode): open flag, the row under the mouse (its
+  // parts are highlighted) and the last deleted edit (for "Restore").
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyHover, setHistoryHover] = useState<number | null>(null);
+  const [removedEdit, setRemovedEdit] = useState<{ index: number; edit: PatternEdit; after: PatternEdit[] } | null>(null);
+  // "Customize pattern" values: TEMPORARY overrides of the parts' user
+  // variables (name → value). Never written into the part JSON, not persisted,
+  // and cleared whenever a pattern is (re)opened, so the defaults of the
+  // pattern definition apply again.
+  const [customOverrides, setCustomOverrides] = useState<Record<string, number>>({});
   // Edit-part mode: inside pattern edit mode, a part (activePartFile) was picked
   // with its "Edit" button. Only then are the edit tools and the JSON editor
   // shown — as two tabs of the edit column, one visible at a time.
@@ -138,6 +173,11 @@ export default function Home() {
   // on the plot ("" = none).
   const [hlLine, setHlLine] = useState("");
   const [hlPoint, setHlPoint] = useState("");
+  // JSON text of defined parts as typed in the JSON tab (by part id).
+  const [definedTexts, setDefinedTexts] = useState<Record<string, string>>({});
+  // Editing a defined part: the measurement (d_n) whose outline stretch is
+  // highlighted on the plot ("" = none).
+  const [hlMeasure, setHlMeasure] = useState("");
   // The parts currently loaded onto the plot. The editor shows one at a time
   // (activePartFile); every loaded part is rendered on the shared plot.
   const [loadedParts, setLoadedParts] = useState<LoadedPart[]>([]);
@@ -193,6 +233,8 @@ export default function Home() {
 
   // Ephemeral UI state — not persisted
   const [partFiles, setPartFiles] = useState<string[]>([]);
+  // Part types / match variables of every part file (/api/part-info).
+  const [partInfo, setPartInfo] = useState<Record<string, PartInfo>>({});
   const [patternFiles, setPatternFiles] = useState<string[]>([]);
   // Display titles from the patterns' `name` field (file name → title).
   const [patternTitles, setPatternTitles] = useState<Record<string, string>>({});
@@ -207,6 +249,8 @@ export default function Home() {
   const [copyModalOpen, setCopyModalOpen] = useState(false);
   const [newPatternModalOpen, setNewPatternModalOpen] = useState(false);
   const [editAfterCreate, setEditAfterCreate] = useState(false);
+  // A part file just created via "+ Add part" → edit it (JSON tab) once loaded.
+  const [editNewPart, setEditNewPart] = useState<string | null>(null);
   // Which start-page pictures exist (pattern file → kind → version).
   const [patternImages, setPatternImages] = useState<Record<string, PatternImageInfo> | undefined>(undefined);
   const [printModalOpen, setPrintModalOpen] = useState(false);
@@ -265,6 +309,19 @@ export default function Home() {
   } | null>(null);
   // "Delete line" mode: the picked line (a path key of a piece), if any.
   const [lineDelete, setLineDelete] = useState<{ sel?: { pieceId: string; line: string } } | null>(null);
+  // "Draw line" tool: the placed ends (anchored on lines: line + t along its
+  // definition direction), the chord-relative bow, snapping and line type.
+  const [drawLine, setDrawLine] = useState<{
+    from?: LineHit;
+    to?: LineHit;
+    bow?: CutBow;
+  } | null>(null);
+  // Remembered between uses of the tool (not persisted).
+  const [drawSnap, setDrawSnap] = useState(true);
+  const [drawLineType, setDrawLineType] = useState<DrawnLineType>("seam");
+  // "Move point" tool (active = true) and its mode (remembered, not persisted).
+  const [movePointActive, setMovePointActive] = useState(false);
+  const [movePointMode, setMovePointMode] = useState<MovePointMode>("relative");
   // "Smooth" mode: the piece and the outline lines picked so far (≥ 2
   // consecutive ones can be replaced by one fitted cubic).
   const [smooth, setSmooth] = useState<{ pieceId?: string; lines: string[] } | null>(null);
@@ -433,8 +490,15 @@ export default function Home() {
   // Parse and evaluate each loaded part's BASE geometry (before edits). Edits
   // are replayed separately (below) so this only re-runs on text/measurement
   // changes, not on every move.
-  const partEntries = useMemo(() => {
-    return loadedParts.map((lp) => {
+  //
+  // Match variables (lib/matchVariables.ts): a line with
+  // "definingMatchVariable" defines a variable = its length. A part listing
+  // "used_match_variables" is evaluated only once loaded parts define all of
+  // them (they are then in its scope); until then it has no geometry and is
+  // not drawn (`missingMatch` names what is missing). Parts are evaluated in
+  // rounds, so a part that uses match variables may define others itself.
+  const partEval = useMemo(() => {
+    const parsed = loadedParts.map((lp) => {
       let part: PartDef | null = null;
       let parseError: string | null = null;
       try {
@@ -442,44 +506,112 @@ export default function Home() {
       } catch (err) {
         parseError = (err as Error).message;
       }
-      let base: GeometryResult | null = null;
-      if (part) {
-        const s: Measurements = {
-          ...variableValues,
-          // Plain numbers or {descriptor, value, minvalue, maxvalue} (clamped).
-          ...userVarValues(part),
-        };
-        // Safety net: an unexpected definition shape must show up as an
-        // error, not crash the whole page.
-        try {
-          for (const v of collectVariables(part)) if (!(v in s)) s[v] = 0;
-          base = evaluatePart(part, s);
-          const uvErrors = userVarErrors(part);
-          if (Object.keys(uvErrors).length) base = { ...base, errors: { ...uvErrors, ...base.errors } };
-        } catch (err) {
-          base = {
-            points: {}, paths: {}, lineTypes: {}, localValues: {}, bbox: null,
-            errors: { definition: `Cannot evaluate this part: ${(err as Error).message}` },
-          };
-        }
-      }
-      return { file: lp.file, part, parseError, base };
+      return { file: lp.file, part, parseError };
     });
-  }, [loadedParts, variableValues]);
+    const evaluate = (part: PartDef, match: Measurements): GeometryResult => {
+      const s: Measurements = {
+        ...variableValues,
+        // Only the match variables this part declares (keeps the result
+        // independent of the evaluation order).
+        ...Object.fromEntries(usedMatchVariablesOf(part).map((v) => [v, match[v]])),
+        // Plain numbers or {descriptor, value, minvalue, maxvalue} (clamped).
+        ...userVarValues(part),
+        // Temporary "Customize pattern" values, clamped to THIS part's limits.
+        ...customOverridesFor(part, customOverrides),
+      };
+      // Safety net: an unexpected definition shape must show up as an
+      // error, not crash the whole page.
+      try {
+        for (const v of collectVariables(part)) if (!(v in s)) s[v] = 0;
+        let base = evaluatePart(part, s);
+        const uvErrors = userVarErrors(part);
+        if (Object.keys(uvErrors).length) base = { ...base, errors: { ...uvErrors, ...base.errors } };
+        return base;
+      } catch (err) {
+        return {
+          points: {}, paths: {}, lineTypes: {}, localValues: {}, bbox: null,
+          errors: { definition: `Cannot evaluate this part: ${(err as Error).message}` },
+        };
+      }
+    };
+    const matchValues: Measurements = {};
+    const bases: (GeometryResult | undefined)[] = parsed.map(() => undefined);
+    for (let progress = true; progress; ) {
+      progress = false;
+      parsed.forEach((p, i) => {
+        if (bases[i] || !p.part || missingMatchVariables(p.part, matchValues).length) return;
+        const base = evaluate(p.part, matchValues);
+        bases[i] = base;
+        for (const [k, v] of Object.entries(matchValuesFromGeometry(p.part, base)))
+          if (!(k in matchValues)) matchValues[k] = v;
+        progress = true;
+      });
+    }
+    const entries = parsed.map((p, i) => ({
+      ...p,
+      base: bases[i] ?? null,
+      missingMatch: p.part && !bases[i] ? missingMatchVariables(p.part, matchValues) : [],
+    }));
+    return { entries, matchValues };
+  }, [loadedParts, variableValues, customOverrides]);
+  const partEntries = partEval.entries;
+  const matchValues = partEval.matchValues;
+
+  // "Add <type>" above the plot: the types the loaded parts can be combined
+  // with, if some part file is of that type.
+  const shopTypes = useMemo(() => {
+    const out: string[] = [];
+    for (const e of partEntries)
+      for (const t of e.part ? combinableTypesOf(e.part) : [])
+        if (!out.includes(t) && Object.values(partInfo).some((i) => i.partTypes.includes(t))) out.push(t);
+    return out;
+  }, [partEntries, partInfo]);
+  const blockedParts = useMemo(
+    () => partEntries.filter((e) => e.missingMatch.length).map((e) => ({ file: e.file, missing: e.missingMatch })),
+    [partEntries]
+  );
 
   // Replay each part's edit history, expanding splits into separate pieces.
   // One loaded part becomes one piece (its file id) until a cut turns it into
   // derived parts (file_1, file_2, …; cutting file_2 again gives file_2_1, …),
   // each independently selectable, movable, rotatable and cuttable.
-  const plotPieces = useMemo(() => {
-    const bases: PartPiece[] = partEntries
-      .filter((e) => e.base)
-      .map((e) => ({ id: e.file, geometry: e.base! }));
+  const basePieces = useMemo(
+    () =>
+      partEntries
+        .filter((e) => e.base)
+        .map((e): PartPiece => ({ id: e.file, geometry: e.base! })),
+    [partEntries]
+  );
+  const plotEval = useMemo(() => {
     // variableValues: formula scope for parts defined in "Define part" mode.
-    return applyPatternEdits(bases, edits, variableValues);
-  }, [partEntries, edits, variableValues]);
+    // editApplied[i] = false: edit i is currently skipped (no effect).
+    const applied: boolean[] = [];
+    const pieces = applyPatternEdits(basePieces, edits, variableValues, applied);
+    return { pieces, applied };
+  }, [basePieces, edits, variableValues]);
+  const plotPieces = plotEval.pieces;
+  const editApplied = plotEval.applied;
+  // Edit history: piece id → its display name (if any) for the descriptions,
+  // and the part(s) of the hovered row, highlighted on the plot.
+  const historyLabel = (id: string): string => {
+    const n = plotPieces.find((p) => p.id === id)?.name;
+    return n ? `“${n}”` : id;
+  };
+  const historyHoverPart = historyHover != null && edits[historyHover] ? editParts(edits[historyHover])[0] : null;
 
   const loadedFiles = useMemo(() => loadedParts.map((p) => p.file), [loadedParts]);
+  // Parts created with "Define part" (definePart edits) are edit targets like
+  // the loaded part files: listed in "Define pattern", editable (tools + their
+  // definition JSON), selectable by clicking them on the plot.
+  const definedParts = useMemo(() => {
+    const ids: string[] = [];
+    for (const e of edits) if (e.type === "definePart" && !ids.includes(e.part)) ids.push(e.part);
+    return ids;
+  }, [edits]);
+  const editUnits = useMemo(() => [...loadedFiles, ...definedParts], [loadedFiles, definedParts]);
+  // The edit target a piece belongs to (a loaded file wins over a defined part
+  // for pieces merged from both).
+  const unitOfPiece = (id: string): string | null => rootPartOf(id, loadedFiles) ?? rootPartOf(id, definedParts);
 
   // Pinned combinations: for every piece, all pieces of its combination (the
   // host with everything pinned to it) — moved/rotated together.
@@ -511,14 +643,14 @@ export default function Home() {
   // part file, in natural order (file_1, file_2, file_2_1, …, file_10).
   const derivedPartsByFile = useMemo(() => {
     const out: Record<string, string[]> = {};
-    for (const f of loadedFiles) {
+    for (const f of editUnits) {
       out[f] = plotPieces
         .map((p) => p.id)
         .filter((id) => id !== f && belongsToPart(id, f))
         .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     }
     return out;
-  }, [plotPieces, loadedFiles]);
+  }, [plotPieces, editUnits]);
 
   // Merge all pieces' geometry into one result drawn on a shared plot.
   const merged = useMemo(
@@ -529,10 +661,33 @@ export default function Home() {
   // The part currently shown in the editor (a loaded part / root, never a piece).
   const activeEntry = partEntries.find((p) => p.file === activePartFile) ?? null;
   const activeLoaded = loadedParts.find((p) => p.file === activePartFile) ?? null;
-  const activeParseError = activeEntry?.parseError ?? null;
-  const activeText = activeLoaded?.text ?? "";
+  // A defined part being edited: its definePart edit. Its JSON tab edits the
+  // edit's `def` (saved with the pattern). `definedTexts` keeps the text as
+  // typed (also while it isn't valid JSON); it is only shown while it still
+  // matches the stored def (so undo shows the restored definition).
+  const activeDefinedEdit = activeLoaded
+    ? null
+    : (edits.find((e) => e.type === "definePart" && e.part === activePartFile) as
+        | Extract<PatternEdit, { type: "definePart" }>
+        | undefined) ?? null;
+  const definedJson = useMemo(() => {
+    if (!activeDefinedEdit) return { text: "", error: null as string | null };
+    const stored = JSON.stringify(activeDefinedEdit.def, null, 2);
+    const typed = definedTexts[activeDefinedEdit.part];
+    if (typed == null) return { text: stored, error: null };
+    try {
+      const parsed = JSON.parse(typed);
+      return JSON.stringify(parsed) === JSON.stringify(activeDefinedEdit.def)
+        ? { text: typed, error: null }
+        : { text: stored, error: null };
+    } catch (err) {
+      return { text: typed, error: (err as Error).message };
+    }
+  }, [activeDefinedEdit, definedTexts]);
+  const activeParseError = activeDefinedEdit ? definedJson.error : activeEntry?.parseError ?? null;
+  const activeText = activeLoaded?.text ?? definedJson.text;
   // Edit-part mode is on: all edit tools, plot dragging and the JSON editor work.
-  const editActive = patternEditMode && partEditing && activeLoaded != null;
+  const editActive = patternEditMode && partEditing && (activeLoaded != null || activeDefinedEdit != null);
 
   // How many loaded parts define each user-definable variable name. Used to flag
   // variables that are shared across parts (an edit applies to all of them).
@@ -551,12 +706,12 @@ export default function Home() {
   // The value / descriptor come from the first part defining the name; the
   // limits are combined (the narrowest range of all parts defining it).
   const customVars = useMemo(() => {
-    const out: Record<string, UserVarSpec> = {};
+    const out: Record<string, UserVarSpec & { defaultValue: number }> = {};
     for (const pg of partEntries) {
       for (const [k, spec] of Object.entries(userVarSpecs(pg.part))) {
         const cur = out[k];
         if (!cur) {
-          out[k] = { ...spec };
+          out[k] = { ...spec, defaultValue: spec.value };
           continue;
         }
         if (!cur.descriptor && spec.descriptor) cur.descriptor = spec.descriptor;
@@ -564,8 +719,11 @@ export default function Home() {
         if (spec.max !== undefined) cur.max = cur.max === undefined ? spec.max : Math.min(cur.max, spec.max);
       }
     }
+    // Shown value: the temporary override, if any.
+    for (const [k, v] of Object.entries(customOverrides)) if (out[k]) out[k].value = v;
     return Object.entries(out);
-  }, [partEntries]);
+  }, [partEntries, customOverrides]);
+  const anyCustomOverride = customVars.some(([, s]) => s.value !== s.defaultValue);
 
   const formulaErrors = Object.entries(merged.errors);
 
@@ -578,14 +736,49 @@ export default function Home() {
   // (failed formula or a false `condition`).
   const highlightOptions = useMemo(() => {
     const entry = partEntries.find((pe) => pe.file === activePartFile);
-    const def = entry?.part;
+    const def = entry?.part ?? activeDefinedEdit?.def;
     if (!def) return { lines: [], points: [] };
-    const base = entry.base;
+    // A defined part's own geometry (if it still exists unmerged).
+    const base = entry ? entry.base : plotPieces.find((pp) => pp.id === activePartFile)?.geometry ?? null;
     return {
       lines: Object.keys(def.lines ?? {}).map((n) => ({ name: n, shown: !!base?.paths[n] })),
       points: Object.keys(def.points ?? {}).map((n) => ({ name: n, shown: !!base?.points[n] })),
     };
-  }, [partEntries, activePartFile]);
+  }, [partEntries, activePartFile, activeDefinedEdit, plotPieces]);
+  // Editing a defined part: its measurements d_n with the value the part uses
+  // and the outline stretch each relative one was measured along. Values come
+  // from the pieces as they were at the definePart edit (as in the replay);
+  // the stretch is drawn on the CURRENT piece if it still exists (so it sits
+  // where the part is now), else on the piece as it was then.
+  const definedMeasures = useMemo(() => {
+    if (!activeDefinedEdit) return [];
+    const idx = edits.indexOf(activeDefinedEdit);
+    const then = new Map(
+      applyPatternEdits(basePieces, edits.slice(0, Math.max(0, idx)), variableValues).map((pc) => [pc.id, pc])
+    );
+    return activeDefinedEdit.measures.map((m) => {
+      if (m.kind === "absolute") return { name: m.name, kind: m.kind, value: m.value, piece: null, section: null, historical: false };
+      const atDef = then.get(m.part);
+      const value = (atDef && measureSection(atDef.geometry, m.from, m.to, m.long)?.length) ?? m.value;
+      const now = plotPieces.find((pc) => pc.id === m.part);
+      const onPiece = now ?? atDef;
+      const section = onPiece ? measureSection(onPiece.geometry, m.from, m.to, m.long) : null;
+      return {
+        name: m.name,
+        kind: m.kind,
+        value,
+        piece: onPiece ? pieceLabel(onPiece) : m.part,
+        section,
+        historical: !now && !!atDef,
+      };
+    });
+  }, [activeDefinedEdit, edits, basePieces, variableValues, plotPieces]);
+  const hlMeasureInfo = definedMeasures.find((m) => m.name === hlMeasure) ?? null;
+  const measureHighlight =
+    editActive && hlMeasureInfo?.section
+      ? { points: hlMeasureInfo.section.points, label: `${hlMeasureInfo.name} = ${hlMeasureInfo.value.toFixed(1)} cm` }
+      : null;
+
   const hlLineValid = highlightOptions.lines.some((o) => o.name === hlLine) ? hlLine : "";
   const hlPointValid = highlightOptions.points.some((o) => o.name === hlPoint) ? hlPoint : "";
 
@@ -606,7 +799,7 @@ export default function Home() {
   );
   // Only one edit tool (cut / rotate / merge / specify / smooth) at a time.
   const toolBusy =
-    cut != null || rotate != null || merge != null || specify != null || lineDelete != null || smooth != null || naming != null || define != null ||
+    cut != null || rotate != null || merge != null || specify != null || lineDelete != null || drawLine != null || movePointActive || smooth != null || naming != null || define != null ||
     pinPick != null;
   const canCut = editActive && !toolBusy && selectedPiece != null && selectedCuttable;
   const canRotate = editActive && !toolBusy && selectedPiece != null && selectedCuttable;
@@ -614,6 +807,8 @@ export default function Home() {
   const canSpecify = editActive && !toolBusy && plotPieces.length > 0;
   const canSmooth = editActive && !toolBusy && plotPieces.length > 0;
   const canDeleteLine = editActive && !toolBusy && plotPieces.length > 0;
+  const canDrawLine = editActive && !toolBusy && plotPieces.length > 0;
+  const canMovePoint = editActive && !toolBusy && plotPieces.length > 0;
   const canDefine = editActive && !toolBusy && plotPieces.length > 0;
 
   // ── Edit-tools sidebar ─────────────────────────────────────────────────────
@@ -668,6 +863,16 @@ export default function Home() {
     {
       key: "specify", icon: "✎", label: "Specify line", onClick: startSpecify, enabled: canSpecify, active: specify != null,
       title: "Set a line's type (seam allowance) and merge marker",
+    },
+    {
+      key: "movePoint", icon: "✥", label: "Move point", onClick: () => canMovePoint && setMovePointActive(true),
+      enabled: canMovePoint, active: movePointActive,
+      title: "Drag a start / end point of the part's lines to a new position",
+    },
+    {
+      key: "drawLine", icon: "✏", label: "Draw line", onClick: startDrawLine, enabled: canDrawLine,
+      active: drawLine != null,
+      title: "Draw a new line between two points on lines of a part",
     },
     {
       key: "deleteLine", icon: "⌫", label: "Delete line", onClick: startLineDelete, enabled: canDeleteLine,
@@ -997,11 +1202,20 @@ export default function Home() {
   // active part if it is loaded, else the first one. Covers entering edit
   // mode, removing the edited part and loading another pattern.
   useEffect(() => {
-    if (!patternEditMode || partEditing || loadedParts.length === 0) return;
-    const file = loadedParts.some((p) => p.file === activePartFile) ? activePartFile : loadedParts[0].file;
+    if (!patternEditMode || partEditing || editUnits.length === 0) return;
+    const file = editUnits.includes(activePartFile) ? activePartFile : editUnits[0];
     startPartEdit(file);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [patternEditMode, partEditing, loadedParts, activePartFile]);
+  }, [patternEditMode, partEditing, editUnits, activePartFile]);
+
+  useEffect(() => {
+    if (!editNewPart || !loadedParts.some((lp) => lp.file === editNewPart)) return;
+    const file = editNewPart;
+    setEditNewPart(null);
+    if (patternEditMode) requestPartEdit(file, undefined, "json");
+    else handleSelectPart(file);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editNewPart, loadedParts]);
 
   // A pattern created on the start page opens in edit mode (see
   // handleCreatePattern).
@@ -1023,14 +1237,19 @@ export default function Home() {
   }
 
   // "✎ Edit" on another part: asks to save first if the edited part changed.
-  function requestPartEdit(file: string) {
+  // `piece`: the piece to select after switching (a click on the plot).
+  const switchPieceRef = useRef<string | undefined>(undefined);
+  const switchTabRef = useRef<"tools" | "json">("tools");
+  function requestPartEdit(file: string, piece?: string, tab: "tools" | "json" = "tools") {
     // Changes already saved (e.g. with the JSON tab's button) don't ask.
     if (editActive && file !== activePartFile && anythingUnsaved && editedPartChanged()) {
       setSaveAllStatus(null);
+      switchPieceRef.current = piece;
+      switchTabRef.current = tab;
       setSwitchPartPrompt(file);
       return;
     }
-    startPartEdit(file);
+    startPartEdit(file, piece, tab);
   }
 
   async function handleSwitchPartSave() {
@@ -1038,14 +1257,23 @@ export default function Home() {
     if (!target) return;
     if (!(await saveAll())) return; // stays open; the error is shown in the modal
     setSwitchPartPrompt(null);
-    startPartEdit(target);
+    startPartEdit(target, switchPieceRef.current, switchTabRef.current);
   }
 
   // "Don't save": switch anyway; the changes stay (unsaved) in the pattern.
   function handleSwitchPartDiscard() {
     const target = switchPartPrompt;
     setSwitchPartPrompt(null);
-    if (target) startPartEdit(target);
+    if (target) startPartEdit(target, switchPieceRef.current, switchTabRef.current);
+  }
+
+  // A click (not a drag) on a piece in pattern edit mode, with no tool
+  // active: edit the part it belongs to (loaded file or defined part).
+  function handlePlotClick(id: string) {
+    if (!patternEditMode || toolBusy || pinPick) return;
+    const unit = unitOfPiece(id);
+    if (!unit || (editActive && unit === activePartFile)) return;
+    requestPartEdit(unit, id);
   }
 
   // "Save & done": saves the parts with unsaved JSON and the pattern (if
@@ -1132,7 +1360,7 @@ export default function Home() {
 
   // Edit-part mode for one loaded part ("Edit" in the part list). Selects the
   // part's own piece on the plot if it still exists under its file id.
-  function startPartEdit(file: string) {
+  function startPartEdit(file: string, piece?: string, tab: "tools" | "json" = "tools") {
     partEditBaseline.current = {
       file,
       text: loadedParts.find((p) => p.file === file)?.text ?? "",
@@ -1141,10 +1369,13 @@ export default function Home() {
     cancelTools();
     handleSelectPart(file);
     setPartEditing(true);
-    setPartEditTab("tools");
+    setPartEditTab(tab);
     setHlLine("");
     setHlPoint("");
-    setSelectedPlotPart(plotPieces.some((p) => p.id === file) ? file : null);
+    setHlMeasure("");
+    setSelectedPlotPart(
+      piece && plotPieces.some((p) => p.id === piece) ? piece : plotPieces.some((p) => p.id === file) ? file : null
+    );
   }
 
   // Leave edit-part mode (the part list stays): tools and selection are dropped.
@@ -1162,10 +1393,34 @@ export default function Home() {
     setMerge(null);
     setSpecify(null);
     setLineDelete(null);
+    setDrawLine(null);
+    setMovePointActive(false);
     setSmooth(null);
     setNaming(null);
     setDefine(null);
     setPinPick(null);
+  }
+
+  // "Edit history": delete one edit anywhere in the history. Later edits that
+  // depended on it are then skipped (shown as "no effect"). The last deletion
+  // can be restored as long as nothing else changed the history.
+  function handleDeleteEdit(index: number) {
+    const edit = edits[index];
+    if (!edit) return;
+    if (toolBusy) cancelTools();
+    const nextEdits = edits.filter((_, i) => i !== index);
+    setEdits(nextEdits);
+    setRemovedEdit({ index, edit, after: nextEdits });
+    setHistoryHover(null);
+    persist({ edits: nextEdits });
+  }
+
+  function handleRestoreEdit() {
+    if (!removedEdit || removedEdit.after !== edits) return;
+    const nextEdits = [...edits.slice(0, removedEdit.index), removedEdit.edit, ...edits.slice(removedEdit.index)];
+    setEdits(nextEdits);
+    setRemovedEdit(null);
+    persist({ edits: nextEdits });
   }
 
   // Non-edit-mode: click a part name to highlight its plot lines in blue.
@@ -1185,38 +1440,39 @@ export default function Home() {
   }
 
   function handlePartTextChange(text: string) {
-    setActivePartText(text);
+    if (activeDefinedEdit) setDefinedPartText(activeDefinedEdit.part, text);
+    else setActivePartText(text);
   }
 
-  // Edit a part_specific_user_definable_variable: write the new value straight
-  // back into the JSON so the editor and the geometry stay in sync. When the
-  // same variable name is defined by several loaded parts, the change is applied
-  // to ALL of them at once so shared customizations stay consistent.
-  function handlePartVariableChange(name: string, value: number) {
-    const next = loadedParts.map((lp) => {
-      let parsed: PartDef;
-      try {
-        parsed = JSON.parse(lp.text) as PartDef;
-      } catch {
-        return lp; // leave parts with invalid JSON untouched
-      }
-      const vars = parsed.part_specific_user_definable_variables;
-      if (!vars || !(name in vars)) return lp; // only parts that define it
-      // Patch the number in place so the key order stays as written.
-      const patched = setUserVariableInText(lp.text, name, value);
-      if (patched != null) return { ...lp, text: patched };
-      const old = vars[name];
-      const updated: PartDef = {
-        ...parsed,
-        part_specific_user_definable_variables: {
-          ...vars,
-          [name]: old && typeof old === "object" ? { ...old, value } : value,
-        },
-      };
-      return { ...lp, text: JSON.stringify(updated, null, 2) };
+  // Defined part: valid JSON (an object) replaces the definition in its
+  // definePart edit, so the plot follows; invalid text is only kept as typed.
+  function setDefinedPartText(id: string, text: string) {
+    setDefinedTexts((t) => ({ ...t, [id]: text }));
+    let def: unknown;
+    try {
+      def = JSON.parse(text);
+    } catch {
+      return;
+    }
+    if (!def || typeof def !== "object" || Array.isArray(def)) return;
+    const next = edits.map((e) =>
+      e.type === "definePart" && e.part === id ? { ...e, def: def as PartDef } : e
+    );
+    setEdits(next);
+    persist({ edits: next });
+  }
+
+  // "Customize pattern": change a user variable TEMPORARILY (an override for
+  // every loaded part defining it; the part JSON stays untouched, so nothing
+  // becomes unsaved). Setting the default value again drops the override.
+  function handlePartVariableChange(name: string, value: number, defaultValue: number) {
+    if (!Number.isFinite(value)) return;
+    setCustomOverrides((o) => {
+      const next = { ...o };
+      if (value === defaultValue) delete next[name];
+      else next[name] = value;
+      return next;
     });
-    setLoadedParts(next);
-    persist({ loadedParts: next });
   }
 
   // Make a loaded part the one shown in the editor.
@@ -1245,6 +1501,56 @@ export default function Home() {
     setLoadedParts(next);
     setActivePartFile(filename);
     persist({ loadedParts: next, activePartFile: filename });
+  }
+
+  // "+ Add part" → "New part": create the part file (never overwriting one),
+  // from scratch (an empty definition) or as a verbatim copy of an existing
+  // part file, add it to the pattern and open it on the JSON tab.
+  async function handleCreatePart(name: string, source: string | null) {
+    let text = EMPTY_PART_TEXT;
+    if (source) {
+      const res = await fetch(`/api/parts/${encodeURIComponent(source)}`, { cache: "no-store" });
+      if (!res.ok) throw new Error(`Could not read “${source}” (HTTP ${res.status})`);
+      text = checkedPartText(await res.text());
+    }
+    const res = await fetch(`/api/parts/${encodeURIComponent(name)}?create=1`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: text,
+    });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      throw new Error((d as { error?: string }).error ?? `Could not create the part (HTTP ${res.status})`);
+    }
+    setPartFiles((f) => (f.includes(name) ? f : [...f, name].sort((a, b) => a.localeCompare(b))));
+    const next = [...loadedParts, { file: name, text, savedText: text }];
+    setLoadedParts(next);
+    persist({ loadedParts: next });
+    setAddModalOpen(false);
+    // Not made active here: the switch (effect below) asks first whether to
+    // save changes in the part being edited.
+    // Start editing it once it is part of the rendered state.
+    setEditNewPart(name);
+  }
+
+  const refreshPartInfo = useCallback(() => {
+    fetch("/api/part-info", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((d: Record<string, PartInfo>) => setPartInfo(d))
+      .catch(() => {});
+  }, []);
+  // Part files may be added (New part) → re-read the metadata.
+  useEffect(() => {
+    refreshPartInfo();
+  }, [partFiles, refreshPartInfo]);
+
+  // "Remove" on a shop card: confirms first if edits on the part would go.
+  function handleShopRemove(filename: string) {
+    const touched = edits.some((e) =>
+      e.type === "merge" ? belongsToPart(e.partA, filename) || belongsToPart(e.partB, filename) : belongsToPart(e.part, filename)
+    );
+    if (touched && !window.confirm(`Remove “${partInfo[filename]?.title ?? filename}” and its edits from the pattern?`)) return;
+    handleRemovePart(filename);
   }
 
   // Remove a part from the plot (and from the rendering logic). Its edit history
@@ -1649,6 +1955,107 @@ export default function Home() {
     setSmooth(null);
   }
 
+  // ── Draw-line interaction ─────────────────────────────────────────────────
+
+  // The ends are re-resolved on the CURRENT piece geometry (they are anchors),
+  // so the preview stays on the lines if the plot changes meanwhile.
+  const drawPiece = drawLine?.from ? plotPieces.find((p) => p.id === drawLine.from!.pieceId) ?? null : null;
+  const drawPreview = useMemo(
+    () =>
+      drawLine?.from && drawLine.to && drawPiece
+        ? drawnLineBezier(drawPiece.geometry, drawLine.from, drawLine.to, drawLine.bow ?? STRAIGHT_CUT_BOW)
+        : null,
+    [drawLine, drawPiece]
+  );
+  const drawInstruction = !drawLine
+    ? ""
+    : !drawLine.from
+    ? `Draw line: click the start point — ${drawSnap ? "on the start or end point of a line" : "anywhere on a line"}.`
+    : !drawLine.to
+    ? `…and the end point (on the same part, ${drawSnap ? "a line's start or end point" : "anywhere on a line"}).`
+    : "Drag the end points along the lines or the two hollow control points to curve it — then “Draw line now”.";
+
+  function startDrawLine() {
+    if (!canDrawLine) return;
+    setDrawLine({});
+  }
+
+  function handleDrawPlace(hit: LineHit) {
+    setDrawLine((d) => (!d ? d : !d.from ? { from: hit } : !d.to ? { ...d, to: hit } : d));
+  }
+
+  function handleDrawMoveEnd(which: "from" | "to", hit: LineHit) {
+    setDrawLine((d) => (d ? { ...d, [which]: hit } : d));
+  }
+
+  // A control point moved: stored relative to the chord (like a curved cut),
+  // so the curve keeps its shape when an end moves.
+  function handleDrawMoveControl(which: "c1" | "c2", p: Vec2) {
+    setDrawLine((d) => {
+      if (!d?.from || !d.to) return d;
+      const current = d.bow ?? STRAIGHT_CUT_BOW;
+      const bow: CutBow = { ...current, [which]: chordRelative(d.from.point, d.to.point, p) };
+      return { ...d, bow: normalizeCutBow(bow) };
+    });
+  }
+
+  // Store the line as an undoable edit; stay in the tool for the next one.
+  function commitDrawLine() {
+    if (!drawLine?.from || !drawLine.to || !drawPiece || !drawPreview) return;
+    const edit: PatternEdit = {
+      type: "drawLine",
+      part: drawPiece.id,
+      name: nextDrawnLineName(drawPiece.geometry),
+      from: { line: drawLine.from.line, t: drawLine.from.t },
+      to: { line: drawLine.to.line, t: drawLine.to.t },
+      ...(drawLine.bow ? { bow: drawLine.bow } : {}),
+      lineType: drawLineType,
+    };
+    const nextEdits = [...edits, edit];
+    setEdits(nextEdits);
+    persist({ edits: nextEdits });
+    setDrawLine({});
+  }
+
+  // ── Move-point interaction ────────────────────────────────────────────────
+
+  // Handles on the movable points (ends of visible lines) of the edited
+  // part's pieces.
+  const movePointHandles = useMemo((): MovePointHandle[] => {
+    if (!movePointActive || !activePartFile) return [];
+    const out: MovePointHandle[] = [];
+    for (const pc of plotPieces) {
+      if (!belongsToPart(pc.id, activePartFile)) continue;
+      for (const m of movablePoints(pc.geometry)) {
+        out.push({ key: `${pc.id}::${m.at.line}::${m.at.end}`, pieceId: pc.id, at: m.at, point: m.point });
+      }
+    }
+    return out;
+  }, [movePointActive, activePartFile, plotPieces]);
+
+  const movePointInstruction = movePointActive
+    ? `Move point (${MOVE_POINT_MODES.find((m) => m.value === movePointMode)?.label}): drag a blue point of the part to its new position.`
+    : "";
+
+  // Store the move with the extents of the attached visible lines, so the
+  // offset can follow them when measurements change (depending on the mode).
+  function commitMovePoint(h: MovePointHandle, dx: number, dy: number) {
+    const g = plotPieces.find((pc) => pc.id === h.pieceId)?.geometry;
+    if (!g) return;
+    const edit: PatternEdit = {
+      type: "movePoint",
+      part: h.pieceId,
+      at: h.at,
+      dx,
+      dy,
+      mode: movePointMode,
+      ref: attachedLines(g, h.point),
+    };
+    const nextEdits = [...edits, edit];
+    setEdits(nextEdits);
+    persist({ edits: nextEdits });
+  }
+
   // ── Delete-line interaction ───────────────────────────────────────────────
 
   function startLineDelete() {
@@ -1977,7 +2384,7 @@ export default function Home() {
   // JSON (the edited one included) over its own file, then the pattern file
   // (part list + edit history), so reopening the pattern shows all changes.
   async function handleSavePartAndPattern() {
-    if (!activeLoaded || savingAll) return;
+    if ((!activeLoaded && !activeDefinedEdit) || savingAll) return;
     if (!window.confirm("Part has been updated - save part and pattern?")) return;
     await saveAll();
   }
@@ -2023,6 +2430,27 @@ export default function Home() {
           throw new Error(`${p.file}: ${(data as { error?: string }).error ?? `HTTP ${res.status}`}`);
         }
       }
+      // New / removed "part_type" or "can_be_combined_with_types" → update
+      // the "Add <type>" buttons and shop cards right away (local metadata
+      // from the saved text, then re-read from disk), and say so below.
+      const typeNotes = dirtyParts.flatMap((p) => {
+        const ch = partTypeChange(p.savedText, p.text);
+        return ch ? [describePartTypeChange(p.file, ch)] : [];
+      });
+      if (dirtyParts.length) {
+        setPartInfo((info) => {
+          const n = { ...info };
+          for (const p of dirtyParts) {
+            try {
+              n[p.file] = partInfoOf(JSON.parse(p.text));
+            } catch {
+              // unparsable: keep the old entry until the re-read
+            }
+          }
+          return n;
+        });
+        refreshPartInfo();
+      }
       const savedTexts = new Map(dirtyParts.map((p) => [p.file, p.text]));
       const next = loadedParts.map((p) =>
         savedTexts.has(p.file) ? { ...p, savedText: savedTexts.get(p.file)! } : p
@@ -2032,7 +2460,9 @@ export default function Home() {
       await handleSavePattern(patternName, next);
       setSaveAllStatus({
         ok: true,
-        msg: `Saved ${dirtyParts.length ? dirtyParts.map((p) => p.file).join(", ") + " and " : ""}pattern “${patternName}”.`,
+        msg:
+          `Saved ${dirtyParts.length ? dirtyParts.map((p) => p.file).join(", ") + " and " : ""}pattern “${patternName}”.` +
+          (typeNotes.length ? ` Part types updated — ${typeNotes.join(" · ")}.` : ""),
       });
       return patternName;
     } catch (err) {
@@ -2091,6 +2521,9 @@ export default function Home() {
       // (not a possibly stale browser-storage copy) are what is shown.
       await handleLoadPattern(name);
     }
+    // Customize-pattern values are temporary: (re)opening shows the defaults
+    // (also when the open pattern is kept because of unsaved edits).
+    setCustomOverrides({});
     const hash = `#/pattern/${encodeURIComponent(name)}`;
     if (window.location.hash !== hash) {
       justOpenedRef.current = name; // just loaded: the hashchange needn't load again
@@ -2152,6 +2585,8 @@ export default function Home() {
 
   async function handleLoadPattern(name: string) {
     if (!name) return;
+    setCustomOverrides({}); // temporary customizations never carry over
+    setDefinedTexts({});
     let pattern: { name?: string; parts?: string[]; edits?: PatternEdit[] };
     try {
       const res = await fetch(`/api/patterns/${name}`, { cache: "no-store" });
@@ -2579,6 +3014,65 @@ export default function Home() {
           </Collapsible>
         )}
 
+        {tailorMode && (
+          <Collapsible
+            title="Edit history"
+            open={historyOpen}
+            onToggle={() => setHistoryOpen((o) => !o)}
+            hint={`${edits.length} edit${edits.length === 1 ? "" : "s"}${
+              editApplied.some((a) => !a) ? `, ${editApplied.filter((a) => !a).length} without effect` : ""
+            }`}
+          >
+            {removedEdit && removedEdit.after === edits && (
+              <div className="history-restore">
+                <span>
+                  Deleted #{removedEdit.index + 1}: {describeEdit(removedEdit.edit, historyLabel).text}
+                </span>
+                <button className="btn-secondary btn-small" onClick={handleRestoreEdit}>
+                  ↶ Restore
+                </button>
+              </div>
+            )}
+            {edits.length === 0 ? (
+              <p className="subtitle">No edits yet.</p>
+            ) : (
+              <ol className="edit-history" onMouseLeave={() => setHistoryHover(null)}>
+                {edits.map((e, i) => {
+                  const d = describeEdit(e, historyLabel);
+                  const skipped = editApplied[i] === false;
+                  return (
+                    <li
+                      key={i}
+                      className={`edit-history-row${skipped ? " skipped" : ""}${historyHover === i ? " hover" : ""}`}
+                      onMouseEnter={() => setHistoryHover(i)}
+                      title={skipped ? "This edit currently has no effect (its part or line is missing, e.g. after deleting an earlier edit or a measurement change)" : undefined}
+                    >
+                      <span className="edit-history-num">{i + 1}</span>
+                      <span className="edit-history-icon" aria-hidden>{d.icon}</span>
+                      <span className="edit-history-text">
+                        {d.text}
+                        {skipped && <span className="edit-history-skip"> — no effect</span>}
+                      </span>
+                      <button
+                        className="edit-history-delete"
+                        onClick={() => handleDeleteEdit(i)}
+                        title="Delete this edit (later edits that build on it may then have no effect)"
+                        aria-label={`Delete edit ${i + 1}: ${d.text}`}
+                      >
+                        ✕
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+            <p className="checkbox-note">
+              Hover an edit to highlight its part. Deleting one keeps the edits after it; those that
+              built on it show “no effect”.{!patternEditMode && " Save via “✎ Edit pattern” → “✓ Save & done”."}
+            </p>
+          </Collapsible>
+        )}
+
         {/* Customize pattern: for everyone (not part of tailor mode). */}
         <Collapsible
           title="Customize pattern"
@@ -2624,12 +3118,14 @@ export default function Home() {
                       value={spec.value}
                       min={spec.min}
                       max={spec.max}
-                      onChange={(e) => handlePartVariableChange(name, Number(e.target.value))}
+                      className={spec.value !== spec.defaultValue ? "measurement-custom" : undefined}
+                      title={spec.value !== spec.defaultValue ? `Changed for now — the pattern's value is ${spec.defaultValue}` : undefined}
+                      onChange={(e) => handlePartVariableChange(name, Number(e.target.value), spec.defaultValue)}
                       // Typing may pass through values outside the range; on
                       // leaving the field the value is put back into it.
                       onBlur={() => {
                         const c = clampToSpec(spec, spec.value);
-                        if (c !== spec.value) handlePartVariableChange(name, c);
+                        if (c !== spec.value) handlePartVariableChange(name, c, spec.defaultValue);
                       }}
                       aria-describedby={range ? `psv-range-${name}` : undefined}
                     />
@@ -2637,6 +3133,19 @@ export default function Home() {
                 </div>
                 );
               })}
+              <p className="checkbox-note">
+                Changes here are temporary: they are not saved, and reopening the pattern restores its values.
+              </p>
+              {anyCustomOverride && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => setCustomOverrides({})}
+                  title="Back to the values of the pattern definition"
+                >
+                  ↺ Reset to pattern values
+                </button>
+              )}
             </div>
           )}
         </Collapsible>
@@ -2650,19 +3159,22 @@ export default function Home() {
           >
             <div className="pattern-tab edit-part-wrap">
               <h4>Parts in this pattern:</h4>
-              {loadedParts.length === 0 ? (
+              {editUnits.length === 0 ? (
                 <p className="subtitle">No parts loaded. Add a part to start editing.</p>
               ) : (
                 <ul className="part-edit-list">
-                  {loadedParts.map((p) => {
-                    const dirty = p.text !== p.savedText;
+                  {editUnits.map((file) => {
+                    const lp = loadedParts.find((x) => x.file === file);
+                    const p = { file };
+                    const dirty = lp ? lp.text !== lp.savedText : false;
                     const editing = editActive && p.file === activePartFile;
                     const derived = derivedPartsByFile[p.file] ?? [];
                     return (
                       <li key={p.file} className={editing ? "editing" : ""}>
                         <div className="part-edit-row">
-                          <span className="part-edit-name" title={p.file}>
+                          <span className="part-edit-name" title={lp ? p.file : `${p.file} — created with “Define part”`}>
                             {p.file}
+                            {!lp && <span className="defined-part-tag"> defined</span>}
                             {dirty && <span className="part-dirty" title="Unsaved JSON changes"> ●</span>}
                           </span>
                           <button
@@ -2809,7 +3321,10 @@ export default function Home() {
             availableFiles={partFiles.filter(
               (f) => !loadedParts.some((p) => p.file === f)
             )}
+            allFiles={partFiles}
+            defaultCopySource={loadedFiles.includes(activePartFile) ? activePartFile : undefined}
             onAdd={handleAddPart}
+            onCreate={handleCreatePart}
             onClose={() => setAddModalOpen(false)}
           />
         )}
@@ -2886,6 +3401,10 @@ export default function Home() {
                 ? specifyInstruction
                 : lineDelete
                 ? lineDeleteInstruction
+                : drawLine
+                ? drawInstruction
+                : movePointActive
+                ? movePointInstruction
                 : smooth
                 ? smoothInstruction
                 : define
@@ -2917,6 +3436,17 @@ export default function Home() {
               🖨 Print to PDF
             </button>
           </div>
+          <PartTypeShop
+            types={shopTypes}
+            partInfo={partInfo}
+            loadedFiles={loadedFiles}
+            matchValues={matchValues}
+            variables={variableValues}
+            blocked={blockedParts}
+            onAdd={handleAddPart}
+            onRemove={handleShopRemove}
+            onRefresh={refreshPartInfo}
+          />
           {define && (
             <div className={`define-panel${define.mode === "formula" ? " formula" : ""}`}>
               <div className="define-measures">
@@ -3114,6 +3644,40 @@ export default function Home() {
                             ))}
                           </select>
                         </label>
+                        {/* Defined part: its measurements d_n; the chosen one's
+                            outline stretch is highlighted on the plot. */}
+                        {definedMeasures.length > 0 && (
+                          <>
+                            <label>
+                              <span>Measurement</span>
+                              <select
+                                value={hlMeasureInfo ? hlMeasure : ""}
+                                onChange={(e) => setHlMeasure(e.target.value)}
+                                className={hlMeasureInfo ? "active" : undefined}
+                                title="Show where a measurement of this part was taken"
+                              >
+                                <option value="">— none —</option>
+                                {definedMeasures.map((m) => (
+                                  <option key={m.name} value={m.name}>
+                                    {m.name} = {m.value.toFixed(1)} cm
+                                    {m.kind === "absolute" ? " (fixed value)" : ` · along ${m.piece}`}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            {hlMeasureInfo && (
+                              <p className="checkbox-note measure-note">
+                                {hlMeasureInfo.kind === "absolute"
+                                  ? `${hlMeasureInfo.name} is a fixed value (${hlMeasureInfo.value.toFixed(1)} cm), not measured along a part.`
+                                  : !hlMeasureInfo.section
+                                  ? `The part ${hlMeasureInfo.piece} it was measured on can't be found any more; the stored value is used.`
+                                  : hlMeasureInfo.historical
+                                  ? `Measured along ${hlMeasureInfo.piece}, which was changed later — shown as it was when this part was defined.`
+                                  : `Measured along the outline of ${hlMeasureInfo.piece} (highlighted in purple).`}
+                              </p>
+                            )}
+                          </>
+                        )}
                       </div>
                     )}
                     {partEditTab === "json" ? (
@@ -3259,6 +3823,81 @@ export default function Home() {
                             </button>
                             <button className="btn-secondary" onClick={() => setSmooth(null)} title="Cancel smoothing">
                               Abort smoothing
+                            </button>
+                          </>
+                        )}
+                        {movePointActive && (
+                          <>
+                            <label className="specify-field" title="How the offset follows the attached lines when measurements change">
+                              <span>Mode</span>
+                              <select value={movePointMode} onChange={(e) => setMovePointMode(e.target.value as MovePointMode)}>
+                                {MOVE_POINT_MODES.map((m) => (
+                                  <option key={m.value} value={m.value}>{m.label}</option>
+                                ))}
+                              </select>
+                            </label>
+                            <p className="checkbox-note move-point-help">
+                              {movePointMode === "absolute"
+                                ? "The offset stays the same when measurements change."
+                                : movePointMode === "relative"
+                                ? "Both offsets grow / shrink like the attached lines (the larger change counts)."
+                                : movePointMode === "relativeX"
+                                ? "The horizontal offset grows / shrinks with the lines' width; the vertical one stays."
+                                : "The vertical offset grows / shrinks with the lines' height; the horizontal one stays."}
+                            </p>
+                            <button className="btn-secondary" onClick={() => setMovePointActive(false)} title="Leave the move-point tool">
+                              Done
+                            </button>
+                          </>
+                        )}
+                        {drawLine && (
+                          <>
+                            <label className="checkbox-row" title="Snap the ends to the start / end points of lines; off = any point on a line">
+                              <input
+                                type="checkbox"
+                                checked={drawSnap}
+                                onChange={(e) => setDrawSnap(e.target.checked)}
+                              />
+                              Snap to line ends
+                            </label>
+                            <label className="specify-field">
+                              <span>Line type</span>
+                              <select value={drawLineType} onChange={(e) => setDrawLineType(e.target.value as DrawnLineType)}>
+                                <option value="seam">seam</option>
+                                <option value="hem">hem</option>
+                                <option value="aux">aux</option>
+                              </select>
+                            </label>
+                            {drawLine.from && drawLine.to && drawLine.bow && (
+                              <button
+                                className="btn-secondary"
+                                onClick={() => setDrawLine((d) => (d ? { ...d, bow: undefined } : d))}
+                                title="Make the line straight again"
+                              >
+                                Straighten
+                              </button>
+                            )}
+                            {drawLine.from && (
+                              <button
+                                className="btn-secondary"
+                                onClick={() => setDrawLine({})}
+                                title="Discard the placed points and start again"
+                              >
+                                Start over
+                              </button>
+                            )}
+                            {drawLine.from && drawLine.to && (
+                              <button
+                                className="btn-primary"
+                                onClick={commitDrawLine}
+                                disabled={!drawPreview}
+                                title="Add this line to the part (undoable with ↶ Undo)"
+                              >
+                                ✏ Draw line now
+                              </button>
+                            )}
+                            <button className="btn-secondary" onClick={() => setDrawLine(null)} title="Leave the draw-line tool">
+                              Done
                             </button>
                           </>
                         )}
@@ -3428,15 +4067,18 @@ export default function Home() {
                   showAuxLines={showAuxLines}
                   showPoints={showPoints}
                   selectedPart={selectedPlotPart}
-                  highlightedPart={highlightedPart}
+                  highlightedPart={historyHoverPart ?? highlightedPart}
                   editMode={editActive}
                   activePart={activePartFile}
+                  measureHighlight={measureHighlight}
                   highlight={
                     editActive && activePartFile && (hlLineValid || hlPointValid)
                       ? { part: activePartFile, line: hlLineValid || null, point: hlPointValid || null }
                       : null
                   }
                   onSelectPart={handlePlotSelect}
+                  onClickPart={handlePlotClick}
+                  hoverSelect={patternEditMode && !toolBusy && pinPick == null}
                   onMovePart={handleMovePart}
                   cut={
                     cut
@@ -3476,6 +4118,30 @@ export default function Home() {
                       ? { segments: lineDeleteOverlaySegs, onPick: handleLineDeletePick }
                       : smooth
                       ? { segments: smoothOverlaySegs, onPick: handleSmoothPick }
+                      : null
+                  }
+                  movePoint={
+                    movePointActive
+                      ? {
+                          handles: movePointHandles,
+                          geometryOf: (id: string) => plotPieces.find((pc) => pc.id === id)?.geometry,
+                          onCommit: commitMovePoint,
+                        }
+                      : null
+                  }
+                  drawLine={
+                    drawLine
+                      ? {
+                          pieces: plotPieces,
+                          snap: drawSnap,
+                          includeAux: showAuxLines,
+                          from: drawLine.from ?? null,
+                          to: drawLine.to ?? null,
+                          preview: drawPreview,
+                          onPlace: handleDrawPlace,
+                          onMoveEnd: handleDrawMoveEnd,
+                          onMoveControl: handleDrawMoveControl,
+                        }
                       : null
                   }
                   allowances={allowanceByPiece}

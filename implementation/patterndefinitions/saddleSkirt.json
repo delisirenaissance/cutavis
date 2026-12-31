@@ -402,257 +402,6 @@
       "part": "basicSkirt_backPart_3&basicSkirt_backPart_1&basicSkirt_backPart_4_1"
     },
     {
-      "type": "definePart",
-      "part": "defined_1",
-      "def": {
-        "local_variables": {
-          "width": "d_1",
-          "height": "2.5"
-        },
-        "points": {
-          "A": {
-            "x": "0",
-            "y": "0",
-            "pointType": "marker",
-            "position": "top-left"
-          },
-          "B": {
-            "x": "width",
-            "y": "0",
-            "pointType": "marker",
-            "position": "top-right"
-          },
-          "C": {
-            "x": "width",
-            "y": "height",
-            "pointType": "marker",
-            "position": "bottom-right"
-          },
-          "D": {
-            "x": "0",
-            "y": "height",
-            "pointType": "marker",
-            "position": "bottom-left"
-          }
-        },
-        "lines": {
-          "L1": {
-            "lineType": "seam",
-            "linePointReferences": [
-              "A",
-              "A",
-              "B",
-              "B"
-            ]
-          },
-          "L2": {
-            "lineType": "seam",
-            "linePointReferences": [
-              "B",
-              "B",
-              "C",
-              "C"
-            ]
-          },
-          "L3": {
-            "lineType": "seam",
-            "linePointReferences": [
-              "C",
-              "C",
-              "D",
-              "D"
-            ]
-          },
-          "L4": {
-            "lineType": "seam",
-            "linePointReferences": [
-              "D",
-              "D",
-              "A",
-              "A"
-            ]
-          }
-        }
-      },
-      "measures": [
-        {
-          "name": "d_1",
-          "kind": "relative",
-          "value": 21.03002510821588,
-          "part": "basicSkirt_frontPart_1&basicSkirt_frontPart_3_2",
-          "from": {
-            "line": "L22",
-            "t": 1
-          },
-          "to": {
-            "line": "L11",
-            "t": 0
-          }
-        }
-      ],
-      "at": {
-        "x": 58.875,
-        "y": -3.983393549408449
-      }
-    },
-    {
-      "type": "translate",
-      "part": "defined_1",
-      "dx": -58.879336573906514,
-      "dy": -3.885438454115658,
-      "rel": {
-        "other": "basicSkirt_frontPart_1&basicSkirt_frontPart_3_2",
-        "lineA": "L2",
-        "tA": 0.5,
-        "lineB": "L11",
-        "tB": 0,
-        "gap": {
-          "x": 0.5082894618926055,
-          "y": -3.6728062307320375
-        }
-      }
-    },
-    {
-      "type": "definePart",
-      "part": "defined_2",
-      "def": {
-        "local_variables": {
-          "width": "d_1",
-          "height": "2.5"
-        },
-        "points": {
-          "A": {
-            "x": "0",
-            "y": "0",
-            "pointType": "marker",
-            "position": "top-left"
-          },
-          "B": {
-            "x": "width",
-            "y": "0",
-            "pointType": "marker",
-            "position": "top-right"
-          },
-          "C": {
-            "x": "width",
-            "y": "height",
-            "pointType": "marker",
-            "position": "bottom-right"
-          },
-          "D": {
-            "x": "0",
-            "y": "height",
-            "pointType": "marker",
-            "position": "bottom-left"
-          }
-        },
-        "lines": {
-          "L1": {
-            "lineType": "seam",
-            "linePointReferences": [
-              "A",
-              "A",
-              "B",
-              "B"
-            ]
-          },
-          "L2": {
-            "lineType": "seam",
-            "linePointReferences": [
-              "B",
-              "B",
-              "C",
-              "C"
-            ]
-          },
-          "L3": {
-            "lineType": "seam",
-            "linePointReferences": [
-              "C",
-              "C",
-              "D",
-              "D"
-            ]
-          },
-          "L4": {
-            "lineType": "seam",
-            "linePointReferences": [
-              "D",
-              "D",
-              "A",
-              "A"
-            ]
-          }
-        }
-      },
-      "measures": [
-        {
-          "name": "d_1",
-          "kind": "relative",
-          "value": 18.253053756104556,
-          "part": "basicSkirt_backPart_3&basicSkirt_backPart_1&basicSkirt_backPart_4_2",
-          "from": {
-            "line": "L12",
-            "t": 1
-          },
-          "to": {
-            "line": "L17",
-            "t": 0
-          }
-        }
-      ],
-      "at": {
-        "x": 58.875,
-        "y": -8.012515732390352
-      }
-    },
-    {
-      "type": "translate",
-      "part": "defined_2",
-      "dx": -36.931943392874516,
-      "dy": 0.14426540387841608,
-      "rel": {
-        "other": "defined_1",
-        "lineA": "L4",
-        "tA": 0.5,
-        "lineB": "L2",
-        "tB": 0.5375,
-        "gap": {
-          "x": 0.0035980295514690397,
-          "y": 0.003904075753416336
-        }
-      }
-    },
-    {
-      "type": "translate",
-      "part": "defined_2",
-      "dx": 0,
-      "dy": -0.2500038436897055,
-      "rel": {
-        "other": "defined_1",
-        "lineA": "L4",
-        "tA": 0.5,
-        "lineB": "L2",
-        "tB": 0.4725,
-        "gap": {
-          "x": 0.003598029551465487,
-          "y": -0.0027174241862875093
-        }
-      }
-    },
-    {
-      "type": "merge",
-      "partA": "defined_2",
-      "lineA": "L4",
-      "partB": "defined_1",
-      "lineB": "L2"
-    },
-    {
-      "type": "rename",
-      "part": "defined_2&defined_1",
-      "name": "waistband"
-    },
-    {
       "type": "rename",
       "part": "basicSkirt_frontPart_1&basicSkirt_frontPart_3_2",
       "name": "front saddle"
@@ -663,30 +412,30 @@
       "name": "back saddle"
     },
     {
-      "type": "smooth",
-      "part": "defined_2&defined_1",
-      "lines": [
-        "L1#2",
-        "merge#2",
-        "L1"
-      ]
+      "type": "translate",
+      "part": "buttonhole",
+      "dx": 40.719684724839304,
+      "dy": -7.0527558510342585
     },
     {
-      "type": "smooth",
-      "part": "defined_2&defined_1",
-      "lines": [
-        "L3",
-        "merge",
-        "L3#2"
-      ]
+      "type": "translate",
+      "part": "buttonhole",
+      "dx": -0.13264963749396647,
+      "dy": 0.3979489124818994
+    },
+    {
+      "type": "translate",
+      "part": "buttonhole",
+      "dx": 0.13259652106400507,
+      "dy": -0.13259652106400507
     },
     {
       "type": "definePart",
-      "part": "defined_3",
+      "part": "defined_4",
       "def": {
         "local_variables": {
-          "width": "2",
-          "height": "d_1"
+          "width": "(d_1 + d_2) * 1.3",
+          "height": "10"
         },
         "points": {
           "A": {
@@ -757,96 +506,210 @@
         {
           "name": "d_1",
           "kind": "absolute",
-          "value": 2.5
+          "value": 25.000000000000014
+        },
+        {
+          "name": "d_2",
+          "kind": "absolute",
+          "value": 25
         }
       ],
       "at": {
         "x": 58.875,
-        "y": -8.17267562366687
+        "y": -8.491775563908176
       }
     },
     {
       "type": "translate",
-      "part": "defined_3",
-      "dx": -18.68271787665248,
-      "dy": 0,
+      "part": "defined_4",
+      "dx": -58.88021794842345,
+      "dy": 64.6653922009978,
       "rel": {
-        "other": "defined_2&defined_1",
+        "other": "basicSkirt_frontPart_2",
         "lineA": "L4",
         "tA": 0.5,
-        "lineB": "L2",
-        "tB": 0.485,
+        "lineB": "L21",
+        "tB": 1,
         "gap": {
-          "x": -0.0038282398825089103,
-          "y": 0.0018116735347728508
+          "x": -0.005217948423450025,
+          "y": 11.173616637089623
         }
       }
     },
     {
+      "type": "definePart",
+      "part": "defined_5",
+      "def": {
+        "local_variables": {
+          "width": "d_1 + d_2 + 1.5",
+          "height": "3"
+        },
+        "points": {
+          "A": {
+            "x": "0",
+            "y": "0",
+            "pointType": "marker",
+            "position": "top-left"
+          },
+          "B": {
+            "x": "width",
+            "y": "0",
+            "pointType": "marker",
+            "position": "top-right"
+          },
+          "C": {
+            "x": "width",
+            "y": "height",
+            "pointType": "marker",
+            "position": "bottom-right"
+          },
+          "D": {
+            "x": "0",
+            "y": "height",
+            "pointType": "marker",
+            "position": "bottom-left"
+          }
+        },
+        "lines": {
+          "L1": {
+            "lineType": "seam",
+            "linePointReferences": [
+              "A",
+              "A",
+              "B",
+              "B"
+            ]
+          },
+          "L2": {
+            "lineType": "seam",
+            "linePointReferences": [
+              "B",
+              "B",
+              "C",
+              "C"
+            ]
+          },
+          "L3": {
+            "lineType": "seam",
+            "linePointReferences": [
+              "C",
+              "C",
+              "D",
+              "D"
+            ]
+          },
+          "L4": {
+            "lineType": "seam",
+            "linePointReferences": [
+              "D",
+              "D",
+              "A",
+              "A"
+            ]
+          }
+        }
+      },
+      "measures": [
+        {
+          "name": "d_1",
+          "kind": "absolute",
+          "value": 20.367286004407234
+        },
+        {
+          "name": "d_2",
+          "kind": "absolute",
+          "value": 16.115708415411298
+        }
+      ],
+      "at": {
+        "x": 69.99478205157656,
+        "y": -8.491775563908176
+      }
+    },
+    {
       "type": "translate",
-      "part": "defined_2&defined_1",
-      "dx": -0.0038282398825089103,
-      "dy": -0.05442145146522748,
+      "part": "defined_5",
+      "dx": -69.95833292799868,
+      "dy": -6.765517793448432,
       "rel": {
-        "other": "defined_3",
-        "lineA": "L2",
+        "other": "defined_3&defined_2&defined_1",
+        "lineA": "L3",
         "tA": 0.5,
-        "lineB": "L4",
-        "tB": 0.5,
+        "lineB": "smooth",
+        "tB": 0.5175,
         "gap": {
-          "x": 0,
-          "y": 0
+          "x": -0.03325416516004864,
+          "y": -3.874331732571944
         }
       }
     },
     {
-      "type": "merge",
-      "partA": "defined_3",
-      "lineA": "L4",
-      "partB": "defined_2&defined_1",
-      "lineB": "L2"
+      "type": "translate",
+      "part": "buttonhole",
+      "dx": -5.257533164127666,
+      "dy": -6.7179590430520175
+    },
+    {
+      "type": "translate",
+      "part": "defined_5",
+      "dx": 0,
+      "dy": -5.549618339912536,
+      "rel": {
+        "other": "defined_3&defined_2&defined_1",
+        "lineA": "L3",
+        "tA": 0.5,
+        "lineB": "smooth",
+        "tB": 0.5175,
+        "gap": {
+          "x": -0.03325416516003443,
+          "y": -9.423950072484478
+        }
+      }
     },
     {
       "type": "translate",
       "part": "buttonhole",
-      "dx": 40.719684724839304,
-      "dy": -7.0527558510342585
-    },
-    {
-      "type": "translate",
-      "part": "buttonhole",
-      "dx": -0.13264963749396647,
-      "dy": 0.3979489124818994
-    },
-    {
-      "type": "translate",
-      "part": "buttonhole",
-      "dx": 0.13259652106400507,
-      "dy": -0.13259652106400507
+      "dx": 1.7159513016094423,
+      "dy": -5.77183619632267
     },
     {
       "type": "lineSpec",
-      "part": "defined_3&defined_2&defined_1",
-      "line": "smooth",
+      "part": "defined_5",
+      "line": "L1",
       "lineType": "fold",
       "allowance": "fold-no-allowance",
       "marker": null
     },
     {
       "type": "lineSpec",
-      "part": "defined_3&defined_2&defined_1",
+      "part": "defined_5",
       "line": "L4",
       "lineType": "fold",
       "allowance": "fold-no-allowance",
       "marker": null
     },
     {
-      "type": "lineSpec",
-      "part": "defined_3&defined_2&defined_1",
-      "line": "L1",
-      "lineType": "fold",
-      "allowance": "fold-no-allowance",
-      "marker": null
+      "type": "translate",
+      "part": "defined_5",
+      "dx": -0.15599557287358568,
+      "dy": 11.23168124689817,
+      "rel": {
+        "other": "basicSkirt_backPart_3&basicSkirt_backPart_1&basicSkirt_backPart_4_2",
+        "lineA": "L2",
+        "tA": 0.5,
+        "lineB": "cut",
+        "tB": 0.2825,
+        "gap": {
+          "x": 0.05639847431407219,
+          "y": -6.026606916049098
+        }
+      }
+    },
+    {
+      "type": "translate",
+      "part": "buttonhole",
+      "dx": -0.4662127433747385,
+      "dy": 11.344510088785302
     }
   ]
 }

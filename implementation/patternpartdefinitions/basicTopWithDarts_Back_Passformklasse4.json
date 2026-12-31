@@ -4,6 +4,8 @@
     "topLength": 20,
     "neckwidth": 0
   },
+  "part_type": ["upperbody"],
+  "can_be_combined_with_types": ["collar", "skirt"],
   "local_variables": {
     "AlT_Zg": "1",
     "RueB_Zg": "0.85",
@@ -565,6 +567,7 @@
     },
     "L30": {
       "lineType": "seam",
+      "definingMatchVariable": "necklineLengthBack",
       "linePointReferences": [
         "42",
         "38",

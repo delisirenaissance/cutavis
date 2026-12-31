@@ -24,6 +24,7 @@ import {
   type SplitAnchor,
 } from "./split";
 import type { Measurements, PartDef } from "./types";
+import { userVarValues } from "./userVars";
 
 /** One named measurement (d_1, d_2, …). `value` is the length (cm) when it
  *  was measured — the fixed value for absolute measurements, and the fallback
@@ -163,7 +164,7 @@ export function evaluateDefinedPart(
   vars: Measurements,
   at: { x: number; y: number }
 ): GeometryResult | null {
-  const scope: Measurements = { ...vars, ...(def.part_specific_user_definable_variables ?? {}), ...values };
+  const scope: Measurements = { ...vars, ...userVarValues(def), ...values };
   for (const v of collectVariables(def)) if (!(v in scope)) scope[v] = 0;
   let g: GeometryResult;
   try {

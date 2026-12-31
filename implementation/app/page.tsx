@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { collectVariables, evaluatePart, mergeGeometries, type GeometryResult } from "@/lib/geometry";
 import { samplePart } from "@/lib/samplePart";
 import { checkedPartText, setUserVariableInText } from "@/lib/partText";
@@ -31,6 +31,7 @@ import {
 } from "@/lib/types";
 import { seamAllowanceOutline } from "@/lib/allowance";
 import { findSmoothRun, fitCubicToChain, SMOOTH_SKIP_MAX_CM } from "@/lib/smooth";
+import { lineDeleteGroup, lineKindOf } from "@/lib/deleteLine";
 import { relativeMoveAfterDrag, relativeMoveForLines } from "@/lib/relativeMove";
 import { pinPlacement } from "@/lib/pin";
 import {
@@ -51,6 +52,7 @@ import {
   rootPartOf,
   patternSignature,
   buildPattern,
+  type PatternFile,
   type PatternEdit,
   type PartPiece,
 } from "@/lib/edits";
@@ -69,9 +71,15 @@ import {
   type Vec2,
   type CutBow,
   type MergeSeg,
+  type Bezier,
 } from "@/lib/split";
 import { PatternSvg } from "@/components/PatternSvg";
-import { SaveModal } from "@/components/SaveModal";
+import { ConfirmSaveModal } from "@/components/ConfirmSaveModal";
+import { NewPatternModal } from "@/components/NewPatternModal";
+import type { PatternImageInfo } from "@/components/PatternShop";
+import { renderThumbnailPng } from "@/lib/thumbnail";
+import { usedMeasurements } from "@/lib/usedVariables";
+import { clampToSpec, userVarErrors, userVarSpecs, userVarValues, type UserVarSpec } from "@/lib/userVars";
 import { PrintModal } from "@/components/PrintModal";
 import { PatternShop } from "@/components/PatternShop";
 import { Collapsible } from "@/components/Collapsible";
@@ -153,6 +161,13 @@ export default function Home() {
   const [measurementVariableNames, setMeasurementVariableNames] =
     useState<string[]>(MEASUREMENT_VARIABLE_NAMES);
   const [bodyformVariables, setBodyformVariables] = useState<BodyformTable>(BODYFORM_VARIABLES);
+  // Readable headline per measurement (first column of measurement_variables.csv).
+  const [measurementDescriptions, setMeasurementDescriptions] = useState<Record<string, string>>({});
+  // The measurement chosen in the Measurements dropdown (its input is shown,
+  // its figure next to the plot). Default BrU.
+  const [selectedMeasurement, setSelectedMeasurement] = useState("BrU");
+  // Figures that failed to load (no assets/figurine_<var>.svg).
+  const [missingFigures, setMissingFigures] = useState<Record<string, boolean>>({});
   // Formula-defined variables from calculated_variables.csv (see lib/calculatedVariables.ts).
   const [calculatedDefs, setCalculatedDefs] = useState<CalculatedVariable[]>([]);
   const [reloadStatus, setReloadStatus] = useState<{ ok: boolean; msg: string } | null>(null);
@@ -181,9 +196,19 @@ export default function Home() {
   const [patternFiles, setPatternFiles] = useState<string[]>([]);
   // Display titles from the patterns' `name` field (file name → title).
   const [patternTitles, setPatternTitles] = useState<Record<string, string>>({});
-  const [saveModalOpen, setSaveModalOpen] = useState(false);
+  // "Save part & pattern" in the JSON tab: busy flag + result line.
+  const [savingAll, setSavingAll] = useState(false);
+  const [saveAllStatus, setSaveAllStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const [addModalOpen, setAddModalOpen] = useState(false);
-  const [savePatternModalOpen, setSavePatternModalOpen] = useState(false);
+  // Switching edit-part mode to another part while the current one has
+  // changes: the part to switch to (→ "Save changes in part and pattern?").
+  const [switchPartPrompt, setSwitchPartPrompt] = useState<string | null>(null);
+  // "Copy pattern" (edit mode) and "New pattern" (start page, tailor mode).
+  const [copyModalOpen, setCopyModalOpen] = useState(false);
+  const [newPatternModalOpen, setNewPatternModalOpen] = useState(false);
+  const [editAfterCreate, setEditAfterCreate] = useState(false);
+  // Which start-page pictures exist (pattern file → kind → version).
+  const [patternImages, setPatternImages] = useState<Record<string, PatternImageInfo> | undefined>(undefined);
   const [printModalOpen, setPrintModalOpen] = useState(false);
   // Last-used print settings (kept for the session so the modal reopens with them).
   const [printSettings, setPrintSettings] = useState<PrintSettings>({
@@ -238,6 +263,8 @@ export default function Home() {
     lineType: LineType;
     marker: MergeMarker | null;
   } | null>(null);
+  // "Delete line" mode: the picked line (a path key of a piece), if any.
+  const [lineDelete, setLineDelete] = useState<{ sel?: { pieceId: string; line: string } } | null>(null);
   // "Smooth" mode: the piece and the outline lines picked so far (≥ 2
   // consecutive ones can be replaced by one fitted cubic).
   const [smooth, setSmooth] = useState<{ pieceId?: string; lines: string[] } | null>(null);
@@ -267,6 +294,7 @@ export default function Home() {
       activePartFile,
       edits,
       currentPatternName,
+      savedPatternSig,
       selectedSet,
       measurements,
       variableSets,
@@ -305,6 +333,7 @@ export default function Home() {
       .then((files: string[]) => setPatternFiles(files))
       .catch(() => {});
     refreshPatternTitles();
+    refreshPatternImages();
 
     // Restore persisted state
     const stored = loadState();
@@ -313,6 +342,7 @@ export default function Home() {
     if (stored.currentPatternName) {
       setCurrentPatternName(stored.currentPatternName);
     }
+    if (stored.savedPatternSig) setSavedPatternSig(stored.savedPatternSig);
     if (stored.selectedSet)                setSelectedSet(stored.selectedSet);
     if (stored.measurements)               setMeasurements(stored.measurements);
     if (stored.variableSets)               setVariableSets(stored.variableSets);
@@ -416,13 +446,16 @@ export default function Home() {
       if (part) {
         const s: Measurements = {
           ...variableValues,
-          ...(part.part_specific_user_definable_variables ?? {}),
+          // Plain numbers or {descriptor, value, minvalue, maxvalue} (clamped).
+          ...userVarValues(part),
         };
         // Safety net: an unexpected definition shape must show up as an
         // error, not crash the whole page.
         try {
           for (const v of collectVariables(part)) if (!(v in s)) s[v] = 0;
           base = evaluatePart(part, s);
+          const uvErrors = userVarErrors(part);
+          if (Object.keys(uvErrors).length) base = { ...base, errors: { ...uvErrors, ...base.errors } };
         } catch (err) {
           base = {
             points: {}, paths: {}, lineTypes: {}, localValues: {}, bbox: null,
@@ -515,11 +548,20 @@ export default function Home() {
 
   // "Customize pattern": the user-definable variables of ALL loaded parts, one
   // entry per name (a change updates every part defining it).
+  // The value / descriptor come from the first part defining the name; the
+  // limits are combined (the narrowest range of all parts defining it).
   const customVars = useMemo(() => {
-    const out: Record<string, number> = {};
+    const out: Record<string, UserVarSpec> = {};
     for (const pg of partEntries) {
-      for (const [k, v] of Object.entries(pg.part?.part_specific_user_definable_variables ?? {})) {
-        if (!(k in out)) out[k] = v;
+      for (const [k, spec] of Object.entries(userVarSpecs(pg.part))) {
+        const cur = out[k];
+        if (!cur) {
+          out[k] = { ...spec };
+          continue;
+        }
+        if (!cur.descriptor && spec.descriptor) cur.descriptor = spec.descriptor;
+        if (spec.min !== undefined) cur.min = cur.min === undefined ? spec.min : Math.max(cur.min, spec.min);
+        if (spec.max !== undefined) cur.max = cur.max === undefined ? spec.max : Math.min(cur.max, spec.max);
       }
     }
     return Object.entries(out);
@@ -564,13 +606,14 @@ export default function Home() {
   );
   // Only one edit tool (cut / rotate / merge / specify / smooth) at a time.
   const toolBusy =
-    cut != null || rotate != null || merge != null || specify != null || smooth != null || naming != null || define != null ||
+    cut != null || rotate != null || merge != null || specify != null || lineDelete != null || smooth != null || naming != null || define != null ||
     pinPick != null;
   const canCut = editActive && !toolBusy && selectedPiece != null && selectedCuttable;
   const canRotate = editActive && !toolBusy && selectedPiece != null && selectedCuttable;
   const canMerge = editActive && !toolBusy && plotPieces.length >= 2;
   const canSpecify = editActive && !toolBusy && plotPieces.length > 0;
   const canSmooth = editActive && !toolBusy && plotPieces.length > 0;
+  const canDeleteLine = editActive && !toolBusy && plotPieces.length > 0;
   const canDefine = editActive && !toolBusy && plotPieces.length > 0;
 
   // ── Edit-tools sidebar ─────────────────────────────────────────────────────
@@ -625,6 +668,11 @@ export default function Home() {
     {
       key: "specify", icon: "✎", label: "Specify line", onClick: startSpecify, enabled: canSpecify, active: specify != null,
       title: "Set a line's type (seam allowance) and merge marker",
+    },
+    {
+      key: "deleteLine", icon: "⌫", label: "Delete line", onClick: startLineDelete, enabled: canDeleteLine,
+      active: lineDelete != null, danger: true,
+      title: "Delete a line of a part (seam, hem or aux line)",
     },
     {
       key: "smooth", icon: "〰", label: "Smooth lines", onClick: startSmooth, enabled: canSmooth, active: smooth != null,
@@ -794,6 +842,38 @@ export default function Home() {
     [smooth, smoothPiece]
   );
   const smoothCurve = useMemo(() => (smoothRun ? fitCubicToChain(smoothRun.segs) : null), [smoothRun]);
+  // ── Delete-line derived state ──────────────────────────────────────────────
+  // Every drawn line of every piece is pickable (aux lines only while shown).
+  // The picked line is highlighted with everything deleted together with it
+  // (e.g. all segments of a circle arc).
+  const lineDeleteOverlaySegs = useMemo(() => {
+    if (!lineDelete) return [];
+    const selPiece = lineDelete.sel ? plotPieces.find((p) => p.id === lineDelete.sel!.pieceId) : undefined;
+    const selKeys = new Set(
+      selPiece && lineDelete.sel
+        ? lineDeleteGroup(selPiece.geometry, lineDelete.sel.line).map((k) => `${selPiece.id}::${k}`)
+        : []
+    );
+    const segs: { key: string; bezier: Bezier; role: "plain" | "selected"; clickable: boolean; aux: boolean }[] = [];
+    for (const p of plotPieces) {
+      for (const [line, d] of Object.entries(p.geometry.paths)) {
+        const aux = p.geometry.lineTypes[line] === "aux";
+        if (aux && !showAuxLines) continue;
+        const bezier = parsePathBezier(d);
+        if (!bezier) continue;
+        const key = `${p.id}::${line}`;
+        segs.push({ key, bezier, role: selKeys.has(key) ? "selected" : "plain", clickable: true, aux });
+      }
+    }
+    return segs;
+  }, [lineDelete, plotPieces, showAuxLines]);
+
+  const lineDeleteInstruction = !lineDelete
+    ? ""
+    : !lineDelete.sel
+    ? "Delete line: click the line to delete."
+    : `Delete line ${lineKindOf(lineDelete.sel.line)} of ${lineDelete.sel.pieceId}? Click “Delete line” (or pick another line).`;
+
   const smoothOverlaySegs = useMemo(() => {
     if (!smooth) return [];
     const chosen = new Set(smoothRun ? smoothRun.lines : smooth.lines);
@@ -884,27 +964,180 @@ export default function Home() {
   // The current pattern (loaded parts + edits) differs from the last save?
   const currentPatternSig = patternSignature(loadedParts.map((p) => p.file), edits);
   const patternDirty = savedPatternSig != null && currentPatternSig !== savedPatternSig;
+  const anyPartDirty = loadedParts.some((p) => p.text !== p.savedText);
+  // Anything "Save part & pattern" would write (a never-saved pattern counts).
+  const anythingUnsaved = anyPartDirty || patternDirty || !currentPatternName || savedPatternSig == null;
 
   // ── Event handlers (each calls persist() with the new values) ─────────────
 
-  // Enter pattern edit mode: shows "Define pattern" (the part list), opened,
-  // since picking a part there is the way into edit-part mode.
+  // Enter pattern edit mode: shows "Define pattern" (the part list), opened.
+  // A part is put into edit-part mode automatically (effect below), and aux
+  // lines + points are switched on (off again on leaving).
   // Clear the blue name-highlight, which is a non-edit-mode affordance.
   function enterPatternEdit() {
     setPatternEditMode(true);
     setPartEditing(false);
     setHighlightedPart(null);
     setDefineSectionOpen(true);
+    setShowAuxLines(true);
+    setShowPoints(true);
+    persist({ showAuxLines: true, showPoints: true });
   }
 
   function exitPatternEdit() {
     setPatternEditMode(false);
     stopPartEdit();
+    setSwitchPartPrompt(null);
+    setShowAuxLines(false);
+    setShowPoints(false);
+    persist({ showAuxLines: false, showPoints: false });
+  }
+
+  // In pattern edit mode one loaded part is always in edit-part mode: the
+  // active part if it is loaded, else the first one. Covers entering edit
+  // mode, removing the edited part and loading another pattern.
+  useEffect(() => {
+    if (!patternEditMode || partEditing || loadedParts.length === 0) return;
+    const file = loadedParts.some((p) => p.file === activePartFile) ? activePartFile : loadedParts[0].file;
+    startPartEdit(file);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [patternEditMode, partEditing, loadedParts, activePartFile]);
+
+  // A pattern created on the start page opens in edit mode (see
+  // handleCreatePattern).
+  useEffect(() => {
+    if (!editAfterCreate || view !== "canvas") return;
+    setEditAfterCreate(false);
+    if (!patternEditMode) enterPatternEdit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editAfterCreate, view]);
+
+  // State of the edited part when edit-part mode started (its JSON text and
+  // the edit history), to tell whether it changed before switching parts.
+  const partEditBaseline = useRef<{ file: string; text: string; edits: string } | null>(null);
+  function editedPartChanged(): boolean {
+    const b = partEditBaseline.current;
+    if (!b) return false;
+    const text = loadedParts.find((p) => p.file === b.file)?.text;
+    return (text !== undefined && text !== b.text) || JSON.stringify(edits) !== b.edits;
+  }
+
+  // "✎ Edit" on another part: asks to save first if the edited part changed.
+  function requestPartEdit(file: string) {
+    // Changes already saved (e.g. with the JSON tab's button) don't ask.
+    if (editActive && file !== activePartFile && anythingUnsaved && editedPartChanged()) {
+      setSaveAllStatus(null);
+      setSwitchPartPrompt(file);
+      return;
+    }
+    startPartEdit(file);
+  }
+
+  async function handleSwitchPartSave() {
+    const target = switchPartPrompt;
+    if (!target) return;
+    if (!(await saveAll())) return; // stays open; the error is shown in the modal
+    setSwitchPartPrompt(null);
+    startPartEdit(target);
+  }
+
+  // "Don't save": switch anyway; the changes stay (unsaved) in the pattern.
+  function handleSwitchPartDiscard() {
+    const target = switchPartPrompt;
+    setSwitchPartPrompt(null);
+    if (target) startPartEdit(target);
+  }
+
+  // "Save & done": saves the parts with unsaved JSON and the pattern (if
+  // anything is unsaved), then leaves edit mode.
+  // Every "Save & done" also creates / updates the start-page thumbnail.
+  async function handleSaveAndDone() {
+    if (savingAll) return;
+    let patternName = currentPatternName;
+    if (loadedParts.length > 0 && anythingUnsaved) {
+      setSaveAllStatus(null);
+      const saved = await saveAll();
+      if (!saved) return;
+      patternName = saved;
+    }
+    if (patternName) await updateThumbnail(patternName);
+    exitPatternEdit();
+  }
+
+  // Render the pattern (edits applied, current measurements) to a PNG and
+  // store it as the pattern's thumbnail. A failure doesn't block leaving edit
+  // mode; it is reported in the header status.
+  async function updateThumbnail(patternName: string) {
+    try {
+      const png = await renderThumbnailPng(plotPieces);
+      if (!png) return; // nothing drawn (no parts) → keep the old picture
+      await uploadPatternImage("thumbnail", patternName, png);
+    } catch (err) {
+      setPatternStatus({ ok: false, msg: `Thumbnail not updated: ${(err as Error).message}` });
+    }
+  }
+
+  async function uploadPatternImage(kind: "design" | "thumbnail", patternName: string, data: Blob) {
+    const res = await fetch(`/api/pattern-images/${kind}/${encodeURIComponent(patternName)}`, {
+      method: "PUT",
+      headers: { "Content-Type": data.type || "image/png" },
+      body: data,
+    });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      throw new Error((d as { error?: string }).error ?? `HTTP ${res.status}`);
+    }
+    refreshPatternImages();
+  }
+
+  // "Design picture" (Define pattern section): upload / remove the picture
+  // shown first in the start page's carousel.
+  const designInputRef = useRef<HTMLInputElement>(null);
+  const [designBusy, setDesignBusy] = useState(false);
+  const [designStatus, setDesignStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  async function handleDesignFile(file: File | undefined) {
+    if (!file || !currentPatternName) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setDesignStatus({ ok: false, msg: "Please choose a PNG, JPEG or WebP picture." });
+      return;
+    }
+    setDesignBusy(true);
+    setDesignStatus(null);
+    try {
+      await uploadPatternImage("design", currentPatternName, file);
+      setDesignStatus({ ok: true, msg: "Design picture saved." });
+    } catch (err) {
+      setDesignStatus({ ok: false, msg: `Upload failed: ${(err as Error).message}` });
+    } finally {
+      setDesignBusy(false);
+      if (designInputRef.current) designInputRef.current.value = "";
+    }
+  }
+
+  async function handleDesignRemove() {
+    if (!currentPatternName || !window.confirm("Remove the design picture of this pattern?")) return;
+    setDesignBusy(true);
+    setDesignStatus(null);
+    try {
+      const res = await fetch(`/api/pattern-images/design/${encodeURIComponent(currentPatternName)}`, { method: "DELETE" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      refreshPatternImages();
+    } catch (err) {
+      setDesignStatus({ ok: false, msg: `Removing failed: ${(err as Error).message}` });
+    } finally {
+      setDesignBusy(false);
+    }
   }
 
   // Edit-part mode for one loaded part ("Edit" in the part list). Selects the
   // part's own piece on the plot if it still exists under its file id.
   function startPartEdit(file: string) {
+    partEditBaseline.current = {
+      file,
+      text: loadedParts.find((p) => p.file === file)?.text ?? "",
+      edits: JSON.stringify(edits),
+    };
     cancelTools();
     handleSelectPart(file);
     setPartEditing(true);
@@ -916,6 +1149,7 @@ export default function Home() {
 
   // Leave edit-part mode (the part list stays): tools and selection are dropped.
   function stopPartEdit() {
+    partEditBaseline.current = null;
     setPartEditing(false);
     // Drop the orange plot selection so the overview view stays clean.
     setSelectedPlotPart(null);
@@ -927,6 +1161,7 @@ export default function Home() {
     setRotate(null);
     setMerge(null);
     setSpecify(null);
+    setLineDelete(null);
     setSmooth(null);
     setNaming(null);
     setDefine(null);
@@ -970,9 +1205,13 @@ export default function Home() {
       // Patch the number in place so the key order stays as written.
       const patched = setUserVariableInText(lp.text, name, value);
       if (patched != null) return { ...lp, text: patched };
+      const old = vars[name];
       const updated: PartDef = {
         ...parsed,
-        part_specific_user_definable_variables: { ...vars, [name]: value },
+        part_specific_user_definable_variables: {
+          ...vars,
+          [name]: old && typeof old === "object" ? { ...old, value } : value,
+        },
       };
       return { ...lp, text: JSON.stringify(updated, null, 2) };
     });
@@ -1410,6 +1649,28 @@ export default function Home() {
     setSmooth(null);
   }
 
+  // ── Delete-line interaction ───────────────────────────────────────────────
+
+  function startLineDelete() {
+    if (!canDeleteLine) return;
+    setLineDelete({});
+  }
+
+  function handleLineDeletePick(key: string) {
+    const sep = key.indexOf("::");
+    setLineDelete({ sel: { pieceId: key.slice(0, sep), line: key.slice(sep + 2) } });
+  }
+
+  // Store the deletion as an undoable edit; stay in the mode for the next line.
+  function commitLineDelete() {
+    if (!lineDelete?.sel) return;
+    const edit: PatternEdit = { type: "deleteLine", part: lineDelete.sel.pieceId, line: lineDelete.sel.line };
+    const nextEdits = [...edits, edit];
+    setEdits(nextEdits);
+    persist({ edits: nextEdits });
+    setLineDelete({});
+  }
+
   // ── Specify-line interaction ───────────────────────────────────────────────
 
   function startSpecify() {
@@ -1504,6 +1765,21 @@ export default function Home() {
     persist({ selectedSet: setName, measurements: newMeasurements, variableSets: newVariableSets });
   }
 
+  // Anything differing from the selected standard size: a value, or a
+  // measurement loaded from another size (hidden measurements included).
+  const anyMeasurementDiffers = measurementVariableNames.some(
+    (n) =>
+      (variableSets[n] ?? selectedSet) !== selectedSet ||
+      (measurementSets[selectedSet]?.[n] !== undefined && measurements[n] !== measurementSets[selectedSet][n])
+  );
+
+  // "↺ Reset all": every measurement (and its per-measurement size) back to the
+  // size selected in the main dropdown.
+  function handleResetAllMeasurements() {
+    if (!window.confirm(`Reset all measurements to the standard values of size ${sizeLabel(selectedSet)}? Your own values will be lost.`)) return;
+    handleSetChange(selectedSet);
+  }
+
   function handleSizeSystemChange(name: string) {
     setSizeSystem(name);
     persist({ sizeSystem: name });
@@ -1519,6 +1795,7 @@ export default function Home() {
     const sel = sets[want] ? want : Object.keys(sets)[0];
     setMeasurementSets(sets);
     if (d.measurementVariableNames) setMeasurementVariableNames(d.measurementVariableNames);
+    setMeasurementDescriptions(d.measurementDescriptions ?? {});
     setSizeSystems(d.sizeSystems ?? []);
     setSelectedSet(sel);
     setMeasurements((m) => ({ ...sets[sel], ...m }));
@@ -1548,6 +1825,7 @@ export default function Home() {
 
       setMeasurementSets(sets);
       setMeasurementVariableNames(names);
+      setMeasurementDescriptions(data.measurementDescriptions ?? {});
       setSizeSystems(data.sizeSystems ?? []);
       setSelectedSet(newSet);
       setMeasurements(newMeasurements);
@@ -1600,6 +1878,7 @@ export default function Home() {
 
       setMeasurementSets(data.measurementSets);
       setMeasurementVariableNames(data.measurementVariableNames);
+      setMeasurementDescriptions(data.measurementDescriptions ?? {});
       setBodyformVariables(data.bodyformVariables);
       setCalculatedDefs(data.calculatedVariables ?? []);
       setSizeSystems(data.sizeSystems ?? []);
@@ -1634,7 +1913,34 @@ export default function Home() {
     if (std === undefined || cur === undefined) return false;
     return Math.abs(cur - std) > 1e-9;
   }
-  const anyMeasurementCustom = measurementVariableNames.some(isCustomMeasurement);
+  // The Measurements section lists only the measurements the open pattern
+  // uses: in any loaded part's formulas or a defined part (definePart edit),
+  // directly or through calculated variables. If a part's JSON doesn't parse,
+  // its usage is unknown, so every measurement is listed.
+  const shownMeasurementNames = useMemo(() => {
+    const parts: PartDef[] = [];
+    for (const lp of loadedParts) {
+      try {
+        parts.push(JSON.parse(lp.text) as PartDef);
+      } catch {
+        return measurementVariableNames;
+      }
+    }
+    for (const e of edits) if (e.type === "definePart") parts.push(e.def);
+    return usedMeasurements(parts, calculatedDefs, measurementVariableNames);
+  }, [loadedParts, edits, calculatedDefs, measurementVariableNames]);
+  const hiddenMeasurementCount = measurementVariableNames.length - shownMeasurementNames.length;
+  // The selection, if listed; else BrU, else the first listed measurement.
+  const activeMeasurement = shownMeasurementNames.includes(selectedMeasurement)
+    ? selectedMeasurement
+    : shownMeasurementNames.includes("BrU")
+    ? "BrU"
+    : shownMeasurementNames[0] ?? null;
+  const measurementLabel = (name: string) => measurementDescriptions[name] || name;
+
+  // Only the listed measurements count (a hidden custom value would mark the
+  // set dropdown without anything visible to reset).
+  const anyMeasurementCustom = shownMeasurementNames.some(isCustomMeasurement);
 
   function handleMeasurementReset(name: string) {
     handleVariableSetChange(name, variableSets[name] ?? selectedSet);
@@ -1667,33 +1973,74 @@ export default function Home() {
     persist({ showAllowance: checked });
   }
 
-  async function handleSave(filename: string) {
-    if (!activeLoaded) return;
-    const text = activeLoaded.text;
-    const res = await fetch(`/api/parts/${filename}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: text,
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error((data as { error?: string }).error ?? "Save failed");
+  // "Save part & pattern" (JSON tab): writes every loaded part with unsaved
+  // JSON (the edited one included) over its own file, then the pattern file
+  // (part list + edit history), so reopening the pattern shows all changes.
+  async function handleSavePartAndPattern() {
+    if (!activeLoaded || savingAll) return;
+    if (!window.confirm("Part has been updated - save part and pattern?")) return;
+    await saveAll();
+  }
+
+  // Writes every loaded part with unsaved JSON over its own file, then the
+  // pattern file (asks for a file name if there is none). Returns the pattern
+  // file name, or null if nothing was saved; failures go to `saveAllStatus`.
+  async function saveAll(): Promise<string | null> {
+    if (savingAll) return null;
+    if (activeParseError) {
+      setSaveAllStatus({ ok: false, msg: `The JSON of ${activePartFile} is invalid and can't be saved: ${activeParseError}` });
+      return null;
     }
-    setPartFiles((prev) =>
-      prev.includes(filename) ? prev : [...prev, filename].sort()
-    );
-    // Update the active part: a "save as new file" renames it, and either way
-    // its content is now the saved baseline. Drop any other entry that would
-    // collide with the new file name so the list keeps one entry per file.
-    const next = loadedParts
-      .map((p) =>
-        p.file === activePartFile ? { file: filename, text, savedText: text } : p
-      )
-      .filter((p, i, arr) => arr.findIndex((q) => q.file === p.file) === i);
-    setLoadedParts(next);
-    setActivePartFile(filename);
-    setSaveModalOpen(false);
-    persist({ loadedParts: next, activePartFile: filename });
+    const dirtyParts = loadedParts.filter((p) => p.text !== p.savedText);
+    const broken = dirtyParts.find((p) => !isUsablePartText(p.text));
+    if (broken) {
+      setSaveAllStatus({ ok: false, msg: `“${broken.file}” has invalid JSON and can't be saved. Fix it first.` });
+      return null;
+    }
+
+    let patternName = currentPatternName;
+    if (!patternName) {
+      const entered = window.prompt("This pattern has no file yet. Pattern file name (letters, digits, - and _):", "");
+      if (entered == null) return null;
+      patternName = entered.trim();
+      if (!/^[\w-]+$/.test(patternName)) {
+        setSaveAllStatus({ ok: false, msg: "Pattern name may only contain letters, digits, hyphens, and underscores." });
+        return null;
+      }
+    }
+
+    setSavingAll(true);
+    setSaveAllStatus(null);
+    try {
+      for (const p of dirtyParts) {
+        const res = await fetch(`/api/parts/${p.file}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: p.text,
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(`${p.file}: ${(data as { error?: string }).error ?? `HTTP ${res.status}`}`);
+        }
+      }
+      const savedTexts = new Map(dirtyParts.map((p) => [p.file, p.text]));
+      const next = loadedParts.map((p) =>
+        savedTexts.has(p.file) ? { ...p, savedText: savedTexts.get(p.file)! } : p
+      );
+      setLoadedParts(next);
+      persist({ loadedParts: next });
+      await handleSavePattern(patternName, next);
+      setSaveAllStatus({
+        ok: true,
+        msg: `Saved ${dirtyParts.length ? dirtyParts.map((p) => p.file).join(", ") + " and " : ""}pattern “${patternName}”.`,
+      });
+      return patternName;
+    } catch (err) {
+      setSaveAllStatus({ ok: false, msg: `Save failed: ${(err as Error).message}` });
+      return null;
+    } finally {
+      setSavingAll(false);
+    }
   }
 
   // ── Pattern load / save ───────────────────────────────────────────────────
@@ -1702,6 +2049,14 @@ export default function Home() {
   // the stored edit history. Replaces whatever is currently loaded.
   // Display title of a pattern: its `name` field, else the file name.
   const titleOf = (file: string): string => (file && (patternTitles[file] || file)) || "";
+
+  // Which product pictures (design / thumbnail) exist, per pattern file.
+  function refreshPatternImages() {
+    fetch("/api/pattern-images", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((m: Record<string, PatternImageInfo>) => setPatternImages(m))
+      .catch(() => {});
+  }
 
   function refreshPatternTitles() {
     fetch("/api/pattern-titles", { cache: "no-store" })
@@ -1720,23 +2075,32 @@ export default function Home() {
   // Open a pattern from its product card. Re-opening the pattern that is
   // already loaded keeps its (possibly unsaved) state; switching to another
   // pattern asks first if there are unsaved changes.
+  const justOpenedRef = useRef<string | null>(null);
   async function openPattern(name: string) {
+    const unsaved = patternDirty || anyPartDirty;
     if (name !== currentPatternName) {
       if (
-        patternDirty &&
+        unsaved &&
         !window.confirm(`“${titleOf(currentPatternName) || "The current pattern"}” has unsaved changes that will be lost. Open “${titleOf(name)}” anyway?`)
       ) {
         return;
       }
       await handleLoadPattern(name);
+    } else if (!unsaved) {
+      // Same pattern, nothing unsaved: re-read it from disk, so the saved files
+      // (not a possibly stale browser-storage copy) are what is shown.
+      await handleLoadPattern(name);
     }
     const hash = `#/pattern/${encodeURIComponent(name)}`;
-    if (window.location.hash !== hash) window.location.hash = hash; // → hashchange → canvas
-    else setView("canvas");
+    if (window.location.hash !== hash) {
+      justOpenedRef.current = name; // just loaded: the hashchange needn't load again
+      window.location.hash = hash; // → hashchange → canvas
+    } else setView("canvas");
   }
 
   function backToShop() {
     refreshPatternTitles(); // pick up hand-edited names in the pattern files
+    refreshPatternImages();
     if (window.location.hash) {
       // Push a clean URL (keeps Back/Forward working) and show the start page.
       history.pushState(null, "", window.location.pathname + window.location.search);
@@ -1746,6 +2110,11 @@ export default function Home() {
 
   // Follow the URL hash: "#/pattern/<name>" shows that pattern's canvas page
   // (loading it if it isn't the stored one), anything else the start page.
+  // The listeners below are registered once, so they call the CURRENT
+  // handleLoadPattern through this ref (a mount-time copy would persist the
+  // initial state — default measurements etc. — over the stored one).
+  const loadPatternRef = useRef(handleLoadPattern);
+  loadPatternRef.current = handleLoadPattern;
   useEffect(() => {
     const sync = () => {
       const name = patternFromHash();
@@ -1754,7 +2123,21 @@ export default function Home() {
         return;
       }
       // The stored state (restored on mount) may already hold this pattern.
-      if (loadState().currentPatternName !== name) void handleLoadPattern(name);
+      // Keep it only if it has unsaved changes; otherwise re-read the files, so
+      // a stale stored copy never hides what was saved to disk.
+      if (justOpenedRef.current === name) {
+        justOpenedRef.current = null;
+        setView("canvas");
+        return;
+      }
+      justOpenedRef.current = null;
+      const stored = loadState();
+      const storedParts = stored.loadedParts ?? [];
+      const storedClean =
+        storedParts.every((p) => p.text === p.savedText) &&
+        stored.savedPatternSig != null &&
+        stored.savedPatternSig === patternSignature(storedParts.map((p) => p.file), stored.edits ?? []);
+      if (stored.currentPatternName !== name || storedClean) void loadPatternRef.current(name);
       setView("canvas");
     };
     sync();
@@ -1810,18 +2193,20 @@ export default function Home() {
     setCurrentPatternName(name);
     setSelectedPlotPart(null);
     setHighlightedPart(null);
-    setSavedPatternSig(patternSignature(files, patternEdits));
+    const sig = patternSignature(files, patternEdits);
+    setSavedPatternSig(sig);
     persist({
       loadedParts: parts,
       activePartFile: parts[0]?.file ?? "",
       edits: patternEdits,
       currentPatternName: name,
+      savedPatternSig: sig,
     });
   }
 
   // Save the current combination (loaded parts + edit history) as a pattern file.
-  async function handleSavePattern(name: string) {
-    const files = loadedParts.map((p) => p.file);
+  async function handleSavePattern(name: string, parts: LoadedPart[] = loadedParts) {
+    const files = parts.map((p) => p.file);
     // Keep the pattern's title (the `name` field) — saving must not drop it.
     // Saving under a new file name carries the title over.
     const title = patternTitles[currentPatternName] ?? patternTitles[name];
@@ -1837,26 +2222,112 @@ export default function Home() {
     }
     setPatternFiles((prev) => (prev.includes(name) ? prev : [...prev, name].sort()));
     if (title) setPatternTitles((t) => ({ ...t, [name]: title }));
+    const sig = patternSignature(files, edits);
     setCurrentPatternName(name);
-    setSavedPatternSig(patternSignature(files, edits));
-    setSavePatternModalOpen(false);
-    persist({ currentPatternName: name });
+    setSavedPatternSig(sig);
+    persist({ loadedParts: parts, currentPatternName: name, savedPatternSig: sig });
   }
+
+  // Write a NEW pattern file (`?create=1`: the server refuses to overwrite).
+  async function createPatternFile(file: string, body: PatternFile) {
+    const res = await fetch(`/api/patterns/${file}?create=1`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error((data as { error?: string }).error ?? `Save failed (HTTP ${res.status})`);
+    }
+    setPatternFiles((prev) => (prev.includes(file) ? prev : [...prev, file].sort()));
+    setPatternTitles((t) => ({ ...t, [file]: body.name ?? file }));
+  }
+
+  // Show a pattern's canvas page without the hash sync re-loading it.
+  function showPatternInUrl(file: string) {
+    const hash = `#/pattern/${encodeURIComponent(file)}`;
+    if (window.location.hash !== hash) {
+      justOpenedRef.current = file;
+      window.location.hash = hash;
+    }
+  }
+
+  // "Copy pattern" (edit mode): saves the CURRENT state (parts + edit history,
+  // unsaved edits included) as a new pattern file and continues editing the
+  // copy. The original file keeps its last saved state. Part files are shared,
+  // so unsaved part JSON stays unsaved.
+  async function handleCopyPattern(displayName: string, file: string) {
+    const files = loadedParts.map((p) => p.file);
+    await createPatternFile(file, buildPattern(files, edits, displayName));
+    // The copy starts with the original's pictures (best effort).
+    if (currentPatternName) {
+      for (const kind of ["design", "thumbnail"] as const) {
+        if (!patternImages?.[currentPatternName]?.[kind]) continue;
+        try {
+          const r = await fetch(`/api/pattern-images/${kind}/${encodeURIComponent(currentPatternName)}`, { cache: "no-store" });
+          if (r.ok) await uploadPatternImage(kind, file, await r.blob());
+        } catch {
+          /* the copy just has no picture of this kind */
+        }
+      }
+    }
+    const sig = patternSignature(files, edits);
+    setCurrentPatternName(file);
+    setSavedPatternSig(sig);
+    persist({ currentPatternName: file, savedPatternSig: sig });
+    setCopyModalOpen(false);
+    showPatternInUrl(file);
+  }
+
+  // "New pattern" (start page, tailor mode): creates the file with the chosen
+  // parts and no edits, opens it and enters edit mode.
+  async function handleCreatePattern(displayName: string, file: string, parts: string[]) {
+    if (
+      (patternDirty || anyPartDirty) &&
+      !window.confirm(`“${titleOf(currentPatternName) || "The current pattern"}” has unsaved changes that will be lost. Create “${displayName}” anyway?`)
+    ) {
+      return;
+    }
+    await createPatternFile(file, buildPattern(parts, [], displayName));
+    setNewPatternModalOpen(false);
+    await handleLoadPattern(file);
+    showPatternInUrl(file);
+    setView("canvas");
+    // Enter edit mode only after the new pattern has rendered: this closure
+    // still holds the previous pattern, which enterPatternEdit would persist.
+    if (tailorMode) setEditAfterCreate(true);
+  }
+
 
   // ── Render ────────────────────────────────────────────────────────────────
 
   // ── Start page ──
   if (view === "shop") {
     return (
-      <PatternShop
-        patterns={patternFiles}
-        titles={patternTitles}
-        currentPattern={currentPatternName}
-        currentDirty={patternDirty}
-        onOpen={openPattern}
-        status={patternStatus && !patternStatus.ok ? patternStatus.msg : null}
-        tailorSwitch={<TailorSwitch on={tailorMode} onToggle={toggleTailorMode} />}
-      />
+      <>
+        <PatternShop
+          patterns={patternFiles}
+          titles={patternTitles}
+          currentPattern={currentPatternName}
+          currentDirty={patternDirty}
+          onOpen={openPattern}
+          status={patternStatus && !patternStatus.ok ? patternStatus.msg : null}
+          tailorSwitch={<TailorSwitch on={tailorMode} onToggle={toggleTailorMode} />}
+          images={patternImages}
+          onNewPattern={tailorMode ? () => setNewPatternModalOpen(true) : undefined}
+        />
+        {newPatternModalOpen && (
+          <NewPatternModal
+            title="New pattern"
+            existingFiles={patternFiles}
+            partFiles={partFiles}
+            submitLabel="Create pattern"
+            note="The pattern opens in edit mode; parts can also be added or removed there."
+            onCreate={handleCreatePattern}
+            onClose={() => setNewPatternModalOpen(false)}
+          />
+        )}
+      </>
     );
   }
 
@@ -1900,51 +2371,81 @@ export default function Home() {
                   </div>
                 )}
                 <h4>Select or reset to a standard measurement set:</h4>
-                <select
-                  className={`set-select${anyMeasurementCustom ? " customized" : ""}`}
-                  title={anyMeasurementCustom ? "Some measurements are customized" : undefined}
-                  value={selectedSet}
-                  onChange={(e) => handleSetChange(e.target.value)}
-                >
-                  {measurementSetNames.map((name) => (
-                    <option key={name} value={name}>{sizeLabel(name)}</option>
-                  ))}
-                </select>
+                <div className="set-select-row">
+                  <select
+                    className={`set-select${anyMeasurementCustom ? " customized" : ""}`}
+                    title={anyMeasurementCustom ? "Some measurements are customized" : undefined}
+                    value={selectedSet}
+                    onChange={(e) => handleSetChange(e.target.value)}
+                  >
+                    {measurementSetNames.map((name) => (
+                      <option key={name} value={name}>{sizeLabel(name)}</option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="btn-secondary reset-all-btn"
+                    onClick={handleResetAllMeasurements}
+                    disabled={!anyMeasurementDiffers}
+                    title={
+                      anyMeasurementDiffers
+                        ? `Reset all measurements to size ${sizeLabel(selectedSet)}`
+                        : `All measurements already have the values of size ${sizeLabel(selectedSet)}`
+                    }
+                  >
+                    ↺ Reset all
+                  </button>
+                </div>
 
                 <h4>or define & save custom measurements:</h4>
-               <table>
-                <tbody>
-                {measurementVariableNames.map((name) => {
+                {shownMeasurementNames.length === 0 ? (
+                  <p className="checkbox-note">
+                    {loadedParts.length === 0
+                      ? "No parts in this pattern yet, so no measurements are needed."
+                      : "The parts of this pattern don't use any body measurements."}
+                  </p>
+                ) : hiddenMeasurementCount > 0 ? (
+                  <p className="checkbox-note">
+                    Showing the {shownMeasurementNames.length} measurement{shownMeasurementNames.length === 1 ? "" : "s"} this
+                    pattern uses ({hiddenMeasurementCount} other{hiddenMeasurementCount === 1 ? "" : "s"} hidden).
+                  </p>
+                ) : null}
+                {activeMeasurement && (() => {
+                  const name = activeMeasurement;
                   const custom = isCustomMeasurement(name);
                   return (
-                  <Fragment key={name}>
-                    <tr>
-                      <td className="field">
-                        <label htmlFor={`m-${name}`}>{name}</label>
-                      </td>
-                      <td>&nbsp;</td>
-                      <td>&nbsp;</td>
-                    </tr>
-                    <tr>
-                      <td>
+                    // The used measurements as a dropdown (by description);
+                    // below it the selected one's input, size and reset.
+                    <div className="measurement-picker">
+                      <select
+                        className="set-select measurement-select"
+                        value={name}
+                        onChange={(e) => setSelectedMeasurement(e.target.value)}
+                        aria-label="Measurement"
+                        title="Choose the measurement to enter"
+                      >
+                        {shownMeasurementNames.map((n) => (
+                          <option key={n} value={n}>
+                            {measurementLabel(n)}
+                            {isCustomMeasurement(n) ? " ●" : ""}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="measurement-edit-row">
                         <input
                           id={`m-${name}`}
                           type="number"
                           className={custom ? "measurement-custom" : undefined}
                           value={measurements[name] ?? 0}
-                          onChange={(e) =>
-                            handleMeasurementChange(name, Number(e.target.value))
-                          }
+                          onChange={(e) => handleMeasurementChange(name, Number(e.target.value))}
+                          aria-label={`${measurementLabel(name)} (cm)`}
                         />
-                      </td>
-                      <td>
+                        <span className="measurement-unit">cm</span>
                         <select
                           className={`field-set-select${custom ? " customized" : ""}`}
                           value={variableSets[name] ?? selectedSet}
-                          onChange={(e) =>
-                            handleVariableSetChange(name, e.target.value)
-                          }
-                          title={`Load ${name} from set`}
+                          onChange={(e) => handleVariableSetChange(name, e.target.value)}
+                          title={`Load ${measurementLabel(name)} from set`}
                         >
                           {measurementSetNames.map((setName) => (
                             <option key={setName} value={setName}>
@@ -1952,25 +2453,23 @@ export default function Home() {
                             </option>
                           ))}
                         </select>
-                      </td>
-                      <td>
                         {custom && (
                           <button
                             type="button"
                             className="measurement-reset"
                             onClick={() => handleMeasurementReset(name)}
-                            title={`Reset ${name} to ${standardValueOf(name)} (${sizeLabel(variableSets[name] ?? selectedSet)})`}
+                            title={`Reset to ${standardValueOf(name)} (${sizeLabel(variableSets[name] ?? selectedSet)})`}
                           >
                             ↺ Reset
                           </button>
                         )}
-                      </td>
-                    </tr>
-                  </Fragment>
+                      </div>
+                      {anyMeasurementCustom && (
+                        <p className="checkbox-note">● = changed from its standard size value.</p>
+                      )}
+                    </div>
                   );
-                })}
-                </tbody>
-              </table>
+                })()}
 
                 {tailorMode && (
                   <div className="reload-csv reimport-measurements">
@@ -2009,21 +2508,7 @@ export default function Home() {
                   </div>
                 ))}
 
-                {calculatedDefs.length > 0 && (
-                  <>
-                    <h2>Calculated variables</h2>
-                    {calculatedDefs.map((d) => (
-                      <div className="field calc-field" key={d.name} title={`= ${d.formula}`}>
-                        <label>{d.name}</label>
-                        {d.name in calculated.values ? (
-                          <output className="calc-value">{Math.round(calculated.values[d.name] * 1000) / 1000}</output>
-                        ) : (
-                          <span className="reload-err">{calculated.errors[d.name] ?? "not calculated"}</span>
-                        )}
-                      </div>
-                    ))}
-                  </>
-                )}
+
 
                 {formulaErrors.length > 0 && (
                   <div className="errors">
@@ -2035,21 +2520,22 @@ export default function Home() {
                     </ul>
                   </div>
                 )}
-
-                <div className="reload-csv">
-                  <button className="btn-secondary" onClick={handleReloadCsv}>
-                    Reload from CSV files
-                  </button>
-                  <p className="checkbox-note">
-                    Re-reads measurement_variables.csv and bodyform_variables.csv from disk and
-                    updates the fields and dropdowns above.
-                  </p>
-                  {reloadStatus && (
-                    <p className={reloadStatus.ok ? "reload-ok" : "reload-err"}>
-                      {reloadStatus.msg}
+                {tailorMode && (
+                  <div className="reload-csv">
+                    <button className="btn-secondary" onClick={handleReloadCsv}>
+                      Reload from CSV files
+                    </button>
+                    <p className="checkbox-note">
+                      Re-reads measurement_variables.csv and bodyform_variables.csv from disk and
+                      updates the fields and dropdowns above.
                     </p>
-                  )}
-                </div>
+                    {reloadStatus && (
+                      <p className={reloadStatus.ok ? "reload-ok" : "reload-err"}>
+                        {reloadStatus.msg}
+                      </p>
+                    )}
+                  </div>
+                )}
         </Collapsible>
 
         {tailorMode && (
@@ -2104,10 +2590,24 @@ export default function Home() {
             <p className="subtitle">This pattern has no customizable values.</p>
           ) : (
             <div className="customize-section">
-              {customVars.map(([name, value]) => (
-                <div className="field" key={name}>
-                  <label htmlFor={`psv-${name}`}>
-                    {name}
+              {customVars.map(([name, spec]) => {
+                const outside = clampToSpec(spec, spec.value) !== spec.value;
+                const range =
+                  spec.min !== undefined && spec.max !== undefined
+                    ? `${spec.min} – ${spec.max}`
+                    : spec.min !== undefined
+                    ? `≥ ${spec.min}`
+                    : spec.max !== undefined
+                    ? `≤ ${spec.max}`
+                    : null;
+                return (
+                <div className={`field customize-field${outside ? " out-of-range" : ""}`} key={name}>
+                  <label
+                    htmlFor={`psv-${name}`}
+                    className={spec.descriptor ? "customize-desc" : undefined}
+                    title={tailorMode ? `Variable: ${name}` : undefined}
+                  >
+                    {spec.descriptor ?? name}
                     {tailorMode && varPartCounts[name] > 1 && (
                       <span
                         className="shared-var-badge"
@@ -2117,14 +2617,26 @@ export default function Home() {
                       </span>
                     )}
                   </label>
-                  <input
-                    id={`psv-${name}`}
-                    type="number"
-                    value={value}
-                    onChange={(e) => handlePartVariableChange(name, Number(e.target.value))}
-                  />
+                  <span className="customize-input">
+                    <input
+                      id={`psv-${name}`}
+                      type="number"
+                      value={spec.value}
+                      min={spec.min}
+                      max={spec.max}
+                      onChange={(e) => handlePartVariableChange(name, Number(e.target.value))}
+                      // Typing may pass through values outside the range; on
+                      // leaving the field the value is put back into it.
+                      onBlur={() => {
+                        const c = clampToSpec(spec, spec.value);
+                        if (c !== spec.value) handlePartVariableChange(name, c);
+                      }}
+                      aria-describedby={range ? `psv-range-${name}` : undefined}
+                    />
+                  </span>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </Collapsible>
@@ -2155,10 +2667,11 @@ export default function Home() {
                           </span>
                           <button
                             className={`btn-small ${editing ? "btn-primary" : "btn-secondary"}`}
-                            onClick={() => (editing ? stopPartEdit() : startPartEdit(p.file))}
-                            title={editing ? "Leave edit-part mode" : `Edit ${p.file} (edit tools and JSON)`}
+                            onClick={() => !editing && requestPartEdit(p.file)}
+                            disabled={editing || savingAll}
+                            title={editing ? `${p.file} is being edited` : `Edit ${p.file} (edit tools and JSON)`}
                           >
-                            {editing ? "✓ Done" : "✎ Edit"}
+                            {editing ? "✎ Editing" : "✎ Edit"}
                           </button>
                           <button
                             className="loaded-part-remove"
@@ -2215,26 +2728,70 @@ export default function Home() {
 
               <div className="edit-part-actions">
                 <button
-                  className="btn-primary"
-                  onClick={() => setSavePatternModalOpen(true)}
-                  disabled={loadedParts.length === 0}
-                  title={loadedParts.length === 0 ? "Load parts first" : "Save this pattern"}
+                  className="btn-secondary"
+                  onClick={() => setCopyModalOpen(true)}
+                  disabled={savingAll}
+                  title="Save this pattern (with its edits) under a new name and continue editing the copy"
                 >
-                  Save pattern
+                  ⧉ Copy pattern
                 </button>
               </div>
+
+              <div className="design-picture">
+                <h4>Design picture</h4>
+                {!currentPatternName ? (
+                  <p className="checkbox-note">Save the pattern first to add a design picture.</p>
+                ) : (
+                  <>
+                    {patternImages?.[currentPatternName]?.design ? (
+                      <img
+                        className="design-picture-preview"
+                        src={`/api/pattern-images/design/${encodeURIComponent(currentPatternName)}?v=${patternImages[currentPatternName].design}`}
+                        alt="Design picture"
+                      />
+                    ) : (
+                      <p className="checkbox-note">
+                        None yet — the start page shows only the pattern preview.
+                      </p>
+                    )}
+                    <input
+                      ref={designInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      hidden
+                      onChange={(e) => handleDesignFile(e.target.files?.[0])}
+                    />
+                    <div className="edit-part-actions">
+                      <button
+                        className="btn-secondary"
+                        onClick={() => designInputRef.current?.click()}
+                        disabled={designBusy}
+                        title="Upload the picture shown first on the start page (PNG, JPEG or WebP)"
+                      >
+                        {designBusy ? "Uploading…" : patternImages?.[currentPatternName]?.design ? "🖼 Replace picture" : "🖼 Upload picture"}
+                      </button>
+                      {patternImages?.[currentPatternName]?.design && (
+                        <button className="btn-secondary btn-danger" onClick={handleDesignRemove} disabled={designBusy}>
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    {designStatus && (
+                      <p className={designStatus.ok ? "checkbox-note" : "reload-err"}>{designStatus.msg}</p>
+                    )}
+                  </>
+                )}
+              </div>
+
+              {/* Saving happens with "Save & done" (edit column), which also
+                  leaves edit mode, or "Save part & pattern" in the JSON tab. */}
+              {saveAllStatus && !saveAllStatus.ok && !switchPartPrompt && (
+                <p className="reload-err">{saveAllStatus.msg}</p>
+              )}
 
               {patternStatus && !patternStatus.ok && <p className="reload-err">{patternStatus.msg}</p>}
             </div>
           </Collapsible>
-        )}
-
-        {saveModalOpen && (
-          <SaveModal
-            currentFile={activePartFile}
-            onSave={handleSave}
-            onClose={() => setSaveModalOpen(false)}
-          />
         )}
 
         {printModalOpen && (
@@ -2257,17 +2814,65 @@ export default function Home() {
           />
         )}
 
-        {savePatternModalOpen && (
-          <SaveModal
-            title="Save pattern"
-            currentFile={currentPatternName}
-            onSave={handleSavePattern}
-            onClose={() => setSavePatternModalOpen(false)}
+        {copyModalOpen && (
+          <NewPatternModal
+            title="Copy pattern"
+            initialName={`${titleOf(currentPatternName) || "Pattern"} (copy)`}
+            existingFiles={patternFiles}
+            submitLabel="Copy"
+            note={
+              <>
+                The copy gets this pattern&apos;s parts and edit history
+                {patternDirty || !currentPatternName ? " (including unsaved edits)" : ""}, and you continue editing the copy.
+                {currentPatternName && <> “{titleOf(currentPatternName)}” keeps its last saved state.</>}
+                {anyPartDirty && <> Part files are shared: unsaved part JSON stays unsaved.</>}
+              </>
+            }
+            onCreate={(name, file) => handleCopyPattern(name, file)}
+            onClose={() => setCopyModalOpen(false)}
+          />
+        )}
+
+        {switchPartPrompt && (
+          <ConfirmSaveModal
+            title="Save changes in part and pattern?"
+            message={
+              <>
+                <strong>{activePartFile}</strong> has changes. Save them before editing{" "}
+                <strong>{switchPartPrompt}</strong>? “Don&apos;t save” keeps them unsaved in the pattern.
+              </>
+            }
+            saving={savingAll}
+            error={saveAllStatus && !saveAllStatus.ok ? saveAllStatus.msg : null}
+            onSave={handleSwitchPartSave}
+            onDiscard={handleSwitchPartDiscard}
+            onCancel={() => setSwitchPartPrompt(null)}
           />
         )}
       </section>
 
       <section className="panel plot-panel">
+        {/* While "Measurements" is open: the figure of the selected measurement. */}
+        {measurementsOpen && activeMeasurement && (
+          <aside className="figurine-panel" aria-label="How to measure">
+            <h3 className="figurine-title">{measurementLabel(activeMeasurement)}</h3>
+            <div className="figurine-frame">
+              {missingFigures[activeMeasurement] ? (
+                <p className="figurine-missing">No figure for this measurement yet.</p>
+              ) : (
+                <img
+                  key={activeMeasurement}
+                  src={`/api/figurines/${encodeURIComponent(activeMeasurement)}`}
+                  alt={`How to measure: ${measurementLabel(activeMeasurement)}`}
+                  onError={() => setMissingFigures((m) => ({ ...m, [activeMeasurement]: true }))}
+                />
+              )}
+            </div>
+            <p className="figurine-value">
+              {Math.round((measurements[activeMeasurement] ?? 0) * 10) / 10} cm
+            </p>
+          </aside>
+        )}
         <div className="plot-main">
           <div className="plot-toolbar">
             <span className="plot-toolbar-info">
@@ -2279,6 +2884,8 @@ export default function Home() {
                 ? mergeInstruction
                 : specify
                 ? specifyInstruction
+                : lineDelete
+                ? lineDeleteInstruction
                 : smooth
                 ? smoothInstruction
                 : define
@@ -2413,17 +3020,27 @@ export default function Home() {
               >
                 <button
                   className={`edit-toggle${patternEditMode ? " active" : ""}`}
-                  onClick={patternEditMode ? exitPatternEdit : enterPatternEdit}
-                  title={patternEditMode ? "Leave edit mode" : "Edit the parts and edits of this pattern"}
+                  onClick={patternEditMode ? handleSaveAndDone : enterPatternEdit}
+                  disabled={savingAll}
+                  title={
+                    !patternEditMode
+                      ? "Edit the parts and edits of this pattern"
+                      : anythingUnsaved && loadedParts.length > 0
+                        ? "Save the edited part(s) and the pattern, then leave edit mode"
+                        : "Nothing unsaved — leave edit mode"
+                  }
+                  aria-label={patternEditMode ? "Save & done" : "Edit pattern"}
                 >
                   <span aria-hidden>{patternEditMode ? "✓" : "✎"}</span>
                   {!(patternEditMode && editBarCollapsed) && (
-                    <span className="edit-toggle-label">{patternEditMode ? "Done editing" : "Edit pattern"}</span>
+                    <span className="edit-toggle-label">
+                      {patternEditMode ? (savingAll ? "Saving…" : "Save & done") : "Edit pattern"}
+                    </span>
                   )}
                 </button>
                 {patternEditMode && !editActive && !editBarCollapsed && (
                   <p className="edit-hint">
-                    Choose a part under “Define pattern” and click ✎ Edit to use the edit tools and the JSON editor.
+                    Add a part under “Define pattern” to use the edit tools and the JSON editor.
                   </p>
                 )}
                 {editActive && (
@@ -2516,12 +3133,21 @@ export default function Home() {
                           )}
                           <button
                             className="btn-primary"
-                            onClick={() => setSaveModalOpen(true)}
-                            disabled={!isDirty}
-                            title={isDirty ? "Save changes" : "No unsaved changes"}
+                            onClick={handleSavePartAndPattern}
+                            disabled={!anythingUnsaved || savingAll || !!activeParseError}
+                            title={
+                              activeParseError
+                                ? "Fix the JSON first"
+                                : anythingUnsaved
+                                  ? "Save the edited part(s) and the pattern"
+                                  : "No unsaved changes"
+                            }
                           >
-                            Save part
+                            {savingAll ? "Saving…" : "Save part & pattern"}
                           </button>
+                          {saveAllStatus && (
+                            <div className={saveAllStatus.ok ? "checkbox-note" : "reload-err"}>{saveAllStatus.msg}</div>
+                          )}
                         </div>
                       )
                     ) : (
@@ -2633,6 +3259,22 @@ export default function Home() {
                             </button>
                             <button className="btn-secondary" onClick={() => setSmooth(null)} title="Cancel smoothing">
                               Abort smoothing
+                            </button>
+                          </>
+                        )}
+                        {lineDelete && (
+                          <>
+                            {lineDelete.sel && (
+                              <button
+                                className="btn-primary"
+                                onClick={commitLineDelete}
+                                title="Delete the picked line (undoable with ↶ Undo)"
+                              >
+                                ⌫ Delete line
+                              </button>
+                            )}
+                            <button className="btn-secondary" onClick={() => setLineDelete(null)} title="Leave line deletion">
+                              Done
                             </button>
                           </>
                         )}
@@ -2830,6 +3472,8 @@ export default function Home() {
                       ? { segments: mergeOverlaySegs, onPick: handleMergePick }
                       : specify
                       ? { segments: specifyOverlaySegs, onPick: handleSpecifyPick }
+                      : lineDelete
+                      ? { segments: lineDeleteOverlaySegs, onPick: handleLineDeletePick }
                       : smooth
                       ? { segments: smoothOverlaySegs, onPick: handleSmoothPick }
                       : null

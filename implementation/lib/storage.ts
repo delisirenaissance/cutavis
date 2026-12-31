@@ -28,6 +28,10 @@ export interface StoredState {
   edits?: PatternEdit[];
   /** Name of the pattern file the loaded combination was last loaded/saved as. */
   currentPatternName?: string;
+  /** patternSignature(parts, edits) of that pattern file as last loaded/saved
+   *  (null/undefined = unknown). Lets a reload tell unsaved pattern edits from
+   *  a clean state, which is re-read from disk. */
+  savedPatternSig?: string | null;
 
   // ── Deprecated single-part fields (read only, for migrating old storage) ──
   partText?: string;

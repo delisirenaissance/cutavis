@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { readFile, writeFile, mkdir } from "fs/promises";
 import path from "path";
 
+// Always read the file fresh (never serve a cached copy after a save).
+export const dynamic = "force-dynamic";
+
 const PATTERNS_DIR = path.join(process.cwd(), "patterndefinitions");
 
 function safeName(name: string): boolean {
@@ -51,6 +54,15 @@ export async function PUT(
   }
   await mkdir(PATTERNS_DIR, { recursive: true });
   const filePath = path.join(PATTERNS_DIR, `${name}.json`);
-  await writeFile(filePath, JSON.stringify(parsed, null, 2), "utf-8");
+  // `?create=1` (copy / new pattern): never overwrite an existing file.
+  const create = new URL(request.url).searchParams.get("create") === "1";
+  try {
+    await writeFile(filePath, JSON.stringify(parsed, null, 2), { encoding: "utf-8", flag: create ? "wx" : "w" });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+      return NextResponse.json({ error: `A pattern file “${name}” already exists` }, { status: 409 });
+    }
+    throw err;
+  }
   return NextResponse.json({ ok: true });
 }

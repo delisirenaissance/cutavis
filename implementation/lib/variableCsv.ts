@@ -11,6 +11,9 @@ import type { CalculatedVariable } from "./calculatedVariables";
 
 export interface VariableTables {
   measurementVariableNames: string[];
+  /** Readable description per measurement (first CSV column, e.g. "Waist"),
+   *  used as the input's headline; absent for files without that column. */
+  measurementDescriptions?: Record<string, string>;
   measurementSets: Record<string, Measurements>;
   bodyformVariables: Record<string, BodyformOption[]>;
   /** Formula-defined variables (calculated_variables.csv); [] if the file is absent. */
@@ -27,9 +30,24 @@ export interface SizeSystem {
 }
 
 /** A header row of measurement_variables.csv: "<Size type>:;<label>;…" or the
- *  older single header "measurement_variable;<label>;…". */
-function isMeasurementHeader(row: string[]): boolean {
-  return row[0] === "measurement_variable" || /:\s*$/.test(row[0] ?? "");
+ *  older single header "measurement_variable;<label>;…". `d` = 1 if the file
+ *  has a leading description column (the size type is then in the 2nd cell). */
+function isMeasurementHeader(row: string[], d = 0): boolean {
+  const c = row[d] ?? "";
+  return c === "measurement_variable" || /:\s*$/.test(c);
+}
+
+/** 1 if the file starts with a description column:
+ *   ;International sizes:;M;L
+ *   description:;European sizes:;38 (EU);40 (EU)
+ *   Waist;TaU;72;76
+ *  i.e. the first header-like row has its size type in the SECOND cell. */
+function descriptionOffset(rows: string[][]): 0 | 1 {
+  for (const r of rows) {
+    if (/:\s*$/.test(r[1] ?? "") || r[1] === "measurement_variable") return 1;
+    if (isMeasurementHeader(r)) return 0;
+  }
+  return 0;
 }
 
 function toRows(text: string): string[][] {
@@ -46,6 +64,11 @@ function toRows(text: string): string[][] {
  *   <varName>;<value1>;<value2>;…
  * The older single header "measurement_variable;38 (EU);40 (EU)" still works
  * (one size type "Sizes").
+ * Optionally a leading DESCRIPTION column precedes everything (its header
+ * cells, e.g. "description:", are ignored):
+ *   ;International sizes:;M;L
+ *   description:;European sizes:;38 (EU);40 (EU)
+ *   Waist;TaU;72;76
  * A set is keyed by its label in the LAST header row (e.g. "38 (EU)"), so the
  * keys stay what they were with the single header (stored selections, PDFs).
  * Returns the variable names (in file order), one Measurements map per set and
@@ -53,11 +76,17 @@ function toRows(text: string): string[][] {
  */
 export function parseMeasurementCsv(text: string): {
   measurementVariableNames: string[];
+  measurementDescriptions: Record<string, string>;
   measurementSets: Record<string, Measurements>;
   sizeSystems: SizeSystem[];
 } {
-  const rows = toRows(text);
-  const first = rows.findIndex(isMeasurementHeader);
+  // Drop the description column (kept aside per row), so the rest of the
+  // parsing sees the plain layout.
+  const all = toRows(text);
+  const d = descriptionOffset(all);
+  const descs = all.map((r) => (d ? r[0] ?? "" : ""));
+  const rows = all.map((r) => r.slice(d));
+  const first = rows.findIndex((r) => isMeasurementHeader(r));
   if (first === -1) {
     throw new Error(
       'measurement_variables.csv: no header row found ("International sizes:;M;L…" or "measurement_variable;…")'
@@ -90,19 +119,21 @@ export function parseMeasurementCsv(text: string): {
   const measurementSets: Record<string, Measurements> = {};
   for (const k of keys) if (k) measurementSets[k] = {};
   const measurementVariableNames: string[] = [];
+  const measurementDescriptions: Record<string, string> = {};
 
   for (let i = end; i < rows.length; i++) {
     const row = rows[i];
     const varName = row[0];
     if (!varName) continue; // skip blank lines
     measurementVariableNames.push(varName);
+    if (descs[i]) measurementDescriptions[varName] = descs[i];
     keys.forEach((key, col) => {
       if (!key) return;
       const n = Number(row[col + 1]);
       measurementSets[key][varName] = Number.isFinite(n) ? n : 0;
     });
   }
-  return { measurementVariableNames, measurementSets, sizeSystems };
+  return { measurementVariableNames, measurementDescriptions, measurementSets, sizeSystems };
 }
 
 /**

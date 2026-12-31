@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { readFile, writeFile } from "fs/promises";
 import path from "path";
 
+// Always read the file fresh (never serve a cached copy after a save).
+export const dynamic = "force-dynamic";
+
 const PARTS_DIR = path.join(process.cwd(), "patternpartdefinitions");
 
 function safeName(name: string): boolean {

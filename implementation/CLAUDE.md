@@ -55,6 +55,24 @@ running (they share `.next` and it corrupts; restart `npm run dev` to recover).
   - Variables used ONLY inside x&y arguments are not in `collectVariables`, so
     an undefined one is reported as an error ("undefined variable") instead of
     silently becoming 0.
+- **User variables** (`part_specific_user_definable_variables`,
+  `lib/userVars.ts`): each entry is a number OR a struct
+  `{ "descriptor", "value", "minvalue"?, "maxvalue"? }` (keys
+  case-insensitive; description/min/max accepted). E.g.
+  basicTopWithDarts_Front_Passformklasse4.json uses structs, the Back file
+  plain numbers.
+  - Formulas use the variable NAME; the scope value (`userVarValues`, used
+    by page `partEntries` and `evaluateDefinedPart`) is clamped to
+    [min, max]. Unusable entries / out-of-range values are reported as
+    `user variable <name>` errors (`userVarErrors`).
+  - "Customize pattern" shows the descriptor (variable name as tooltip in
+    tailor mode), the allowed range next to the input, a red input when out of
+    range; the input has min/max and is clamped back on blur. A name defined by
+    several parts: value/descriptor from the first, limits = the narrowest
+    combined range; a change updates all of them.
+  - `setUserVariableInText` (partText.ts) patches a plain number OR a
+    struct's "value" in place (bracket/string-aware scan; verified by
+    re-parsing). Fallback stringify keeps the struct (`{...old, value}`).
 - **Part JSON text is kept verbatim** (load, editor, save API, Customize
   pattern): never `JSON.parse` → `JSON.stringify` it, since JS puts
   integer-like keys ("1", "10") first and reorders points like "3b".
@@ -100,6 +118,24 @@ running (they share `.next` and it corrupts; restart `npm run dev` to recover).
 - **Pattern** `patterndefinitions/<name>.json` = `{ version:1, name?, parts:[fileIds],
   edits:[PatternEdit…] }`. API: `/api/patterns`, `/api/patterns/[name]`,
   `/api/pattern-titles` (`{file: name}`), `/api/parts`, `/api/parts/[name]`.
+  - `PUT /api/patterns/[name]?create=1` refuses (409) to overwrite an existing
+    file (written with flag `wx`); used by Copy / New pattern.
+  - **Copy pattern** (edit mode, "⧉ Copy pattern" in Define pattern;
+    `handleCopyPattern`): `NewPatternModal` asks for the display name; the
+    file name is derived (`fileNameFor`: umlauts → ae/oe/ue/ss, other
+    characters → `_`, `_2`, `_3`… if taken) and editable. Saves the CURRENT
+    parts + edits (unsaved edits included) with that title, copies the
+    original's pictures, and continues editing the copy (currentPatternName,
+    savedPatternSig, URL hash via `showPatternInUrl`). The original keeps its
+    last saved state; part files are shared, so unsaved part JSON stays
+    unsaved.
+  - **New pattern** (start page, tailor mode only: a dashed "+ New pattern"
+    card, `PatternShop onNewPattern`; `handleCreatePattern`): the same modal
+    with part checkboxes (`partFiles`, none required). Confirms if the
+    current pattern has unsaved changes, creates the file (no edits), loads
+    it and enters edit mode — via the `editAfterCreate` effect, because
+    calling `enterPatternEdit` after the awaits would persist the OLD
+    pattern's state from the stale closure.
   - **`name` = display title** (hand-edited in the JSON; no editor UI). Used on
     the start-page cards, the canvas header and the PDF (document title,
     overview heading, tile footers, download file name). Fallback = file name.
@@ -117,6 +153,15 @@ running (they share `.next` and it corrupts; restart `npm run dev` to recover).
   - One header row per size type (`International sizes:;M;L`,
     `European sizes:;38 (EU);40 (EU)`; a header = first cell ending in `:`, or
     the older `measurement_variable` row), then the data rows.
+  - Optional leading DESCRIPTION column (`;International sizes:;M;L`,
+    `description:;European sizes:;…`, `Waist;TaU;72;76`): detected when the
+    first header-like row has its size type in the 2nd cell
+    (`descriptionOffset`); the column is split off before the normal
+    parsing, its header cells are ignored. Returned as
+    `measurementDescriptions {var → text}` (via `/api/variables`) and shown
+    as the headline of each measurement input (description bold, the
+    variable name small and grey beside it; just the name if none). Files
+    without the column still parse as before.
   - Set KEY = the label in the LAST header row (so "38 (EU)" stays the key,
     as with the old single header). `sizeSystems: {name, labels{key→label}}[]`
     is returned by `/api/variables`.
@@ -126,6 +171,31 @@ running (they share `.next` and it corrupts; restart `npm run dev` to recover).
   - The "Size type" dropdown (shown if > 1 type, for everyone, persisted
     `sizeSystem`) only RELABELS the sizes (`sizeLabel(key)`) in the set
     dropdowns, the section hint and the PDF.
+  - "↺ Reset all" next to the standard-size dropdown
+    (`handleResetAllMeasurements`, confirms first) = `handleSetChange(selectedSet)`:
+    every measurement, hidden ones included, and every per-measurement size
+    back to the selected size. Disabled unless `anyMeasurementDiffers`.
+  - **Measurement dropdown + figures**: the listed measurements are ONE
+    dropdown (`.measurement-select`, entries = descriptions, " ●" marks a
+    custom value); below it only the chosen measurement's input (cm), size
+    dropdown and "↺ Reset" (`.measurement-picker`). Choice =
+    `selectedMeasurement` (default "BrU"; `activeMeasurement` falls back to
+    BrU / the first listed one if it isn't listed). While Measurements is
+    open, `.figurine-panel` (first child of `.plot-panel`, left of the plot;
+    below it on phones) shows the description,
+    `assets/figurine_<var>.svg` via `/api/figurines/[name]` (an `<img>`, so
+    SVG scripts never run; 404 → "No figure … yet", remembered in
+    `missingFigures`) and the current value.
+  - **Only used measurements are listed** (`shownMeasurementNames`, always,
+    tailor mode or not; `lib/usedVariables.ts` `usedMeasurements`): names in
+    any formula string of the loaded parts (local_variables, points incl.
+    `x&y` geo-function arguments, lines, circles; not the point/line-name
+    fields) and of `definePart` edits, expanded transitively through the
+    calculated variables (e.g. basicTop gets HaU only via HlB). Names a part
+    defines itself (locals, user variables) shadow measurements. If a part's
+    JSON doesn't parse, all are listed. A note says how many are hidden. The
+    set dropdowns still set ALL measurements; `anyMeasurementCustom` counts
+    only the listed ones. Body-form and calculated variables are not filtered.
   - Custom values (`isCustomMeasurement`: value ≠ the value of the set
     chosen in its row): the input is light green (`measurement-custom`), the
     row's set dropdown light pink, and a "↺ Reset" button appears
@@ -176,7 +246,7 @@ running (they share `.next` and it corrupts; restart `npm run dev` to recover).
 `PatternEdit` = `translate{part,dx,dy}` | `rotate{part,center:SplitAnchor,angle(rad)}`
 | `split{part,from:SplitAnchor,to:SplitAnchor,bow?:CutBow}` |
 `merge{partA,lineA,partB,lineB}` | `lineSpec{part,line,allowance,marker}` |
-`smooth{part,lines[]}`.
+`smooth{part,lines[]}` | `deleteLine{part,line}`.
 
 - **Smooth** (`lib/smooth.ts`):
   - `findSmoothRun` orders the picked lines along the outer outline and
@@ -315,7 +385,22 @@ running (they share `.next` and it corrupts; restart `npm run dev` to recover).
   (ignored while typing in a field or while a tool is active). This differs
   from the ✕ next to the part dropdown (`handleRemovePart`), which unloads a
   whole part FILE plus all its edits and is not undoable.
-- page.tsx: one `toolBusy` flag (cut/rotate/merge/specify/smooth/naming/define) gates all
+- **Delete line** (`deleteLine{part,line}` edit, `lib/deleteLine.ts`):
+  - Removes one line of a piece (any type: seam, hem, aux, cut, merge…):
+    its path, lineType and lineSpec. Points stay.
+  - `line` is the picked path key. Keys of the SAME line kind (`#n`/`~…`
+    stripped) connected to it end to end go with it (`lineDeleteGroup`), so
+    a circle arc (`L2`, `L2#2`, …) is deleted whole, while an unconnected
+    fragment of the same source line (`L12` / `L12#2` across a dart) stays.
+  - Skipped if the piece or line is missing. Deleting an outline line opens
+    the outline: the piece then has no seam allowance and can't be cut or
+    rotated (undo restores it).
+  - UI "⌫ Delete line" (`lineDelete` state, in `toolBusy`): reuses the
+    merge overlay's segment picker (`lineDeleteOverlaySegs`: every drawn
+    line of every piece, aux lines only while shown). Picking highlights the
+    line + its group; "⌫ Delete line" commits and stays in the mode; "Done"
+    leaves it.
+- page.tsx: one `toolBusy` flag (cut/rotate/merge/specify/lineDelete/smooth/naming/define) gates all
   `can*` flags and toolbar visibility. Add new tools to it.
 
 - **Line specs** (`lib/types.ts`):
@@ -524,10 +609,27 @@ leaves it.
   - **Start page** (`components/PatternShop.tsx`): a hero section (half the
     viewport; placeholder "lorem ipsum" / "dolor sit amet..") plus one product
     card per pattern file.
-    - Each card has a 2-slide carousel: `patterndesigns/<name>Design.png`, then
-      `patternthumbnails/<name>Thumbnail.png`, served by
-      `app/api/pattern-images/[kind]/[name]` (404 → placeholder text).
-    - The carousel controls don't open the card.
+    - Pictures (`lib/patternImages.ts`): `patterndesigns/<name>Design.<ext>`
+      and `patternthumbnails/<name>Thumbnail.<ext>`, ext png/jpg/jpeg/webp,
+      at most one per kind (writing one removes the other extensions).
+      `/api/pattern-images` lists them (`{name: {design?, thumbnail?}}`,
+      value = mtime, used as `?v=` cache buster); `/api/pattern-images/
+      [kind]/[name]` GET (404 if none) / PUT (raw bytes, Content-Type
+      png/jpeg/webp, ≤ 15 MB) / DELETE. Page state `patternImages`,
+      refreshed on mount, on returning to the start page and after uploads.
+    - A card is a 2-slide carousel (design, then thumbnail) ONLY if a design
+      picture exists; otherwise it shows just the thumbnail, without
+      controls (or "No pattern preview yet"). Cards are keyed by the picture
+      versions, so a new picture remounts them. The carousel controls don't
+      open the card.
+    - **Thumbnail** (`lib/thumbnail.ts`): every "Save & done" renders
+      `plotPieces` (current measurements, edits applied) to an 800×600 PNG
+      — allowance polygons lightly filled, seam/hem lines, circles; no aux
+      lines or points — via SVG → `<img>` → canvas (browser only), and PUTs
+      it. A failure is shown in the canvas header and does not block leaving
+      edit mode. No parts → the old picture stays.
+    - **Design picture**: uploaded / replaced / removed in edit mode under
+      "Define pattern" → "Design picture" (needs a saved pattern file).
     - `openPattern(name)` re-opens the already loaded pattern without
       reloading (unsaved edits are kept); another pattern asks for confirmation
       if there are unsaved changes, then calls `handleLoadPattern`.
@@ -539,22 +641,49 @@ leaves it.
       per name, `customVars`; a change updates every part defining it) and
       Display (tailor only).
     - In pattern edit mode only, "Define pattern" (opened when edit mode is
-      entered): one row per loaded part with "✎ Edit" / "✓ Done" and ✕
-      (remove), then "+ Add part", the edit count and Save pattern. The edited
-      part's row also lists its derived pieces.
+      entered): one row per loaded part with "✎ Edit" (the edited part shows
+      a disabled "✎ Editing") and ✕ (remove), then "+ Add part" and the edit
+      count, "⧉ Copy pattern" and the "Design picture" block. There is no
+      separate Save pattern button. The edited part's row also lists its
+      derived pieces.
+    - **Entering / leaving edit mode**: `enterPatternEdit` switches "show aux
+      lines" and "show points" ON; `exitPatternEdit` switches both OFF (both
+      persisted). The edit-column toggle is "✎ Edit pattern" / "✓ Save &
+      done" (`handleSaveAndDone`): if `anythingUnsaved` it runs `saveAll`
+      (dirty part JSON + pattern file; it returns the file name or null), and
+      only on success updates the thumbnail and leaves edit mode; a failure
+      is shown in "Define pattern".
     - **Edit-part mode** (`partEditing`; `editActive = patternEditMode &&
-      partEditing && activeLoaded`): entered with a part's Edit button
-      (`startPartEdit`), left with Done / Done editing / removing that part /
-      loading a pattern (`stopPartEdit`, which also cancels tools and the
-      selection). ALL tool gating (`can*`, Name/Pin/Delete, Del key, plot
+      partEditing && activeLoaded`): in pattern edit mode ONE part is always
+      in it. An effect starts it (`startPartEdit`) for `activePartFile` (else
+      the first loaded part) whenever it is off, so entering edit mode,
+      removing the edited part or loading a pattern (`stopPartEdit`, which
+      also cancels tools and the selection) re-enter it automatically.
+      Another part's "✎ Edit" goes through `requestPartEdit`: if the edited
+      part changed since `startPartEdit` (`partEditBaseline` ref: its JSON
+      text + the edit history) and something is unsaved, the
+      `ConfirmSaveModal` asks "Save changes in part and pattern?" — Save
+      (`saveAll`, then switch; errors stay in the modal) / Don't save (switch,
+      changes stay unsaved) / Cancel. ALL tool gating (`can*`, Name/Pin/Delete, Del key, plot
       drag via PatternSvg `editMode`) uses `editActive`, not
       `patternEditMode`. Plot clicks don't change `activePartFile` in this
       mode.
     - The edit column shows the tools and the part's JSON editor as two tabs
       (`partEditTab` "tools" | "json"), one visible at a time. The JSON tab
       widens the column (`.edit-column.json`, 420 px), expands a collapsed
-      bar, is disabled while a tool is active, and holds "Save part". On
-      phones it opens as a sheet above the bottom bar. Outside edit-part mode
+      bar, is disabled while a tool is active, and has "Save part & pattern"
+      (`handleSavePartAndPattern`, saves without leaving edit mode). It
+      confirms "Part has been updated - save part and pattern?", then
+      `saveAll` PUTs every loaded part with unsaved JSON over its own file,
+      then the pattern file (asks for a name if there is none). There is no "save part as new file" any more. On
+      phones it opens as a sheet above the bottom bar.
+    - **Re-opening reads from disk**: `openPattern` on the current pattern
+      re-loads it (`handleLoadPattern`) unless parts or edits are unsaved,
+      and the hash sync on a page load does the same when the stored state
+      is clean (`savedPatternSig` is persisted for this). Before, the
+      browser-storage copy was shown and could hide saved files. The hash
+      listeners call `loadPatternRef.current` (the mount-time copy persisted
+      default state). Outside edit-part mode
       the column only shows a hint.
     - Above both tabs: "Highlight line" / "Highlight point" dropdowns
       (`hlLine`/`hlPoint`, "" = none, reset on `startPartEdit`) listing the
@@ -568,7 +697,7 @@ leaves it.
   - There is no tab strip or Pattern tab any more; `activeTab` is gone (old
     stored values are ignored). The non-edit part list with highlighting was
     removed together with the Pattern tab.
-- Left of the canvas: the `edit-column` = "✎ Edit pattern" / "✓ Done editing"
+- Left of the canvas: the `edit-column` = "✎ Edit pattern" / "✓ Save & done"
   toggle, with the collapsible edit-tools bar below it in edit mode.
 - **Tailor mode** (`tailorMode`, persisted, default OFF; `TailorSwitch` at the
   top right of both pages):
@@ -595,7 +724,7 @@ leaves it.
   + `canvas-wrap`). It contains:
   - the tool buttons, generated from the `editTools` array (icon, label,
     onClick, enabled, active, title, danger?): Cut, Rotate, Merge, Specify,
-    Smooth, Define, Name, Delete;
+    Delete line, Smooth, Define, Name, Delete;
   - ↶ Undo (now only in edit mode);
   - `edit-options`: the ACTIVE tool's controls (Cut now / sub-mode switches /
     Apply / Merge now + merge tolerances / name field …), stacked vertically.

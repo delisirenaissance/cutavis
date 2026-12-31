@@ -72,11 +72,21 @@ export interface CircleDef {
   condition?: string;
 }
 
+/** A user-definable variable with a label and limits, e.g.
+ *  `{ "descriptor": "top length", "value": 44, "minvalue": 0, "maxvalue": 100 }`. */
+export interface UserVarDef {
+  descriptor?: string;
+  value: number;
+  minvalue?: number;
+  maxvalue?: number;
+}
+
 export interface PartDef {
   /** User-editable numeric constants specific to this part (e.g. ease/seam
    *  allowances). Exposed in the "Customize" UI and referenceable from
-   *  local_variables and point formulas, just like measurement variables. */
-  part_specific_user_definable_variables?: Record<string, number>;
+   *  local_variables and point formulas, just like measurement variables.
+   *  Each is a number or a struct with a label and limits (lib/userVars.ts). */
+  part_specific_user_definable_variables?: Record<string, number | UserVarDef>;
   /** Optional constants / derived values, evaluated before points.
    *  Values are formula strings that may reference measurement variables,
    *  part_specific_user_definable_variables, or other local variables

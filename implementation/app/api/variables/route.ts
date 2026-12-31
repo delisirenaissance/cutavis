@@ -20,7 +20,8 @@ export async function GET() {
       readFile(BODYFORM_CSV, "utf-8"),
     ]);
 
-    const { measurementVariableNames, measurementSets, sizeSystems } = parseMeasurementCsv(measurementText);
+    const { measurementVariableNames, measurementDescriptions, measurementSets, sizeSystems } =
+      parseMeasurementCsv(measurementText);
     const bodyformVariables = parseBodyformCsv(bodyformText);
     // Optional: a missing calculated_variables.csv just means "none".
     const calculatedText = await readFile(CALCULATED_CSV, "utf-8").catch(() => "");
@@ -28,6 +29,7 @@ export async function GET() {
 
     const tables: VariableTables = {
       measurementVariableNames,
+      measurementDescriptions,
       measurementSets,
       bodyformVariables,
       calculatedVariables,

@@ -1,19 +1,19 @@
-International sizes:;M;L
-European sizes:;38 (EU);40 (EU)
-BrU;88;92
-uBrU;71;75
-TaU;72;76
-HueU;97;100
-sTaH;106;106
-HueT;20.6;20.6
-HaU;36;36.6
-RueL;41.6;41.8
-BrT1;34.8;35.7
-VL1;52;52.7
-ArL;59.9;60.2
-OaU;28;29.2
-HgU;15.8;16.2
-SiH;26.1;26.5
-SrH;79.9;79.5
-FeU;24.5;25
-RueB;16.5;17
+;International sizes:;M;L
+description:;European sizes:;38 (EU);40 (EU)
+Breast;BrU;88;92
+Underbust;uBrU;71;75
+Waist;TaU;72;76
+Low Hip (widest point, butt);HueU;97;100
+Height of waist from floor;sTaH;106;106
+Waist to low hip;HueT;20.6;20.6
+Neck;HaU;36;36.6
+Neck to waist at back;RueL;41.6;41.8
+Neck to tip of breast;BrT1;34.8;35.7
+Neck to waist at front;VL1;52;52.7
+Arm length ;ArL;59.9;60.2
+Biceps circumference;OaU;28;29.2
+Wrist circumference;HgU;15.8;16.2
+Sitting height: chair to waist;SiH;26.1;26.5
+Floor to crotch;SrH;79.9;79.5
+Ankle circumference;FeU;24.5;25
+Back width;RueB;16.5;17

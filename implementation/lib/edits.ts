@@ -25,6 +25,7 @@ function mapCircles(
 import { splitGeometry, resolveAnchorPoint, mergeGeometryPair, type CutBow, type SplitAnchor } from "./split";
 import { allowanceTypeOf, type AllowanceType, type LineSpec, type LineType, type MergeMarker } from "./types";
 import { smoothGeometry } from "./smooth";
+import { deleteLineFromGeometry } from "./deleteLine";
 import { resolveRelativeMove, type RelativeMove } from "./relativeMove";
 import { partContains, pinDelta, refPoint } from "./pin";
 import { evaluateDefinedPart, measureValues, type PartMeasure } from "./definePart";
@@ -79,6 +80,10 @@ export type PatternEdit =
   /** Delete a piece (any kind: loaded part, cut piece, merged or defined
    *  part). Undoable like every edit — undo brings it back. */
   | { type: "delete"; part: string }
+  /** Delete one line of a piece (any line type). `line` is the picked path
+   *  key; connected keys of the same line (e.g. the segments of a circle arc)
+   *  go with it (lib/deleteLine.ts). Skipped if the piece lacks the line. */
+  | { type: "deleteLine"; part: string; line: string }
   /** Pin a part (e.g. a button hole) to its host part: it is re-placed
    *  relative to `anchor` on the host (+ `offset`) on every replay, and
    *  moves/rotations of either part apply to the whole combination. */
@@ -437,6 +442,11 @@ export function applyPatternEdits(bases: PartPiece[], edits: PatternEdit[], vars
       names.delete(e.part);
       pins.delete(e.part);
       for (const [child, host] of [...pins.entries()]) if (host === e.part) pins.delete(child);
+    } else if (e.type === "deleteLine") {
+      const g = pieces.get(e.part);
+      if (!g) continue;
+      const next = deleteLineFromGeometry(g, e.line);
+      if (next) pieces.set(e.part, next); // line gone → skip
     } else if (e.type === "pin") {
       const child = pieces.get(e.part);
       const host = pieces.get(e.host);

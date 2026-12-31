@@ -667,6 +667,23 @@ h2:first-child {
   padding-right: 30px;
 }
 
+/* Standard size dropdown + "↺ Reset all". */
+.set-select-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.set-select-row .set-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.reset-all-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .set-select:focus {
   outline: none;
   border-color: var(--accent);
@@ -685,6 +702,23 @@ h2:first-child {
 .field label {
   font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
   font-size: 14px;
+}
+
+/* Measurement headline: the CSV description, the variable name small beside it. */
+.field label.measurement-headline {
+  font-family: inherit;
+}
+
+.measurement-desc {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.measurement-var {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font-size: 11px;
+  color: var(--muted);
 }
 
 .shared-var-badge {
@@ -1147,6 +1181,164 @@ input.measurement-custom {
   background: rgba(255, 107, 107, 0.08);
   border: 1px solid var(--error);
   border-radius: 6px;
+}
+
+/* Confirm modal ("Save changes in part and pattern?") */
+.confirm-modal {
+  width: 400px;
+  max-width: calc(100vw - 32px);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+  animation: confirm-modal-in 0.14s ease-out;
+}
+
+.confirm-modal-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.confirm-modal-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  font-size: 17px;
+}
+
+.confirm-modal-message {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.confirm-modal-message strong {
+  color: var(--text);
+}
+
+@keyframes confirm-modal-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.98); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* New / copy pattern modal */
+.new-pattern-modal {
+  width: 420px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+  animation: confirm-modal-in 0.14s ease-out;
+}
+
+.new-pattern-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.new-pattern-field > span {
+  font-size: 12px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.new-pattern-input {
+  width: 100%;
+  background: #fff;
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 14px;
+}
+
+.new-pattern-input.mono {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font-size: 13px;
+}
+
+.new-pattern-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.new-pattern-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.new-pattern-ext {
+  font-size: 13px;
+  color: var(--muted);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+
+.new-pattern-parts {
+  list-style: none;
+  margin: 0;
+  padding: 6px 10px;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.new-pattern-parts .checkbox-row {
+  padding: 3px 0;
+  font-size: 13px;
+}
+
+/* "Design picture" in the Define pattern section (edit mode). */
+.design-picture {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.design-picture h4 {
+  margin: 0;
+}
+
+.design-picture-preview {
+  width: 100%;
+  max-height: 180px;
+  object-fit: contain;
+  background: #fdfdfb;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+/* "+ New pattern" card on the start page (tailor mode). */
+.product-card.new-pattern-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 220px;
+  border: 2px dashed var(--border);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+}
+
+.product-card.new-pattern-card:hover,
+.product-card.new-pattern-card:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.new-pattern-card .new-pattern-plus {
+  font-size: 40px;
+  line-height: 1;
 }
 
 /* Print modal */
@@ -1808,9 +2000,139 @@ svg {
   background: #e8f0fe;
 }
 
+/* ── Customize pattern: user variables (descriptor, input, allowed range) ── */
+
+.customize-field label.customize-desc {
+  font-family: inherit;
+  font-weight: 600;
+}
+
+.customize-input {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.customize-range {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.customize-field.out-of-range input {
+  border-color: var(--error);
+  background: rgba(255, 107, 107, 0.08);
+}
+
+.customize-field.out-of-range .customize-range {
+  color: var(--error);
+}
+
+/* ── Measurements: dropdown + the chosen one's input; figure panel ── */
+
+.measurement-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 6px 0 10px;
+}
+
+.measurement-select {
+  font-weight: 600;
+}
+
+.measurement-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.measurement-edit-row input {
+  width: 96px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 7px 8px;
+  font-size: 15px;
+}
+
+.measurement-edit-row input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.measurement-edit-row input.measurement-custom {
+  background: #dcf5dc;
+}
+
+.measurement-unit {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* Figure of the selected measurement, left of the plot. */
+.figurine-panel {
+  width: max(20vw, 300px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 12px;
+  border-right: 1px solid var(--border);
+}
+
+.figurine-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.figurine-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+  padding: 8px;
+  background: #fdfdfb;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.figurine-frame img {
+  width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+}
+
+.figurine-missing {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.figurine-value {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
 /* ── Phones: canvas full width, edit tools as a bottom icon bar ───────── */
 
 @media (max-width: 700px) {
+  /* The measurement figure goes below the plot. */
+  .figurine-panel {
+    order: 1;
+    flex-basis: auto;
+    padding-right: 0;
+    border-right: none;
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+  }
+
   .app.canvas-page {
     grid-template-columns: 1fr;
     grid-template-rows: auto;

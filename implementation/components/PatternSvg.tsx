@@ -73,6 +73,8 @@ export interface MergeOverlay {
     bezier: Bezier;
     role: "plain" | "selected" | "candidate" | "chosen" | "dim";
     clickable: boolean;
+    /** An aux line: drawn dashed like on the plot (grey unless picked/hovered). */
+    aux?: boolean;
   }[];
   onPick: (key: string) => void;
 }
@@ -936,17 +938,20 @@ export function PatternSvg({
               : s.role === "chosen" ? "#e8731a"
               : s.role === "candidate" ? "#1aa34a"
               : s.role === "dim" ? "#cccccc"
+              : s.aux ? "#999"
               : "#111";
             const width =
               hovered || s.role === "selected" || s.role === "chosen" ? unit * 2
               : s.role === "candidate" ? unit * 1.4
               : s.role === "dim" ? unit * 0.5
+              : s.aux ? unit * 0.6
               : unit * 1.0;
             return (
               <g key={s.key}>
                 <path
                   d={bezierToPath(s.bezier)} fill="none"
                   stroke={hovered ? "#1a73e8" : color} strokeWidth={width}
+                  strokeDasharray={s.aux ? `${unit * 3} ${unit * 2}` : undefined}
                   strokeLinecap="round" pointerEvents="none"
                 />
                 {s.clickable && (

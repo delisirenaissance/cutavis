@@ -29,7 +29,7 @@ import {
   type MergeMarker,
   type PartDef,
 } from "@/lib/types";
-import { seamAllowanceOutline } from "@/lib/allowance";
+import { allowanceOutlines } from "@/lib/joinedOutline";
 import { findSmoothRun, fitCubicToChain, SMOOTH_SKIP_MAX_CM } from "@/lib/smooth";
 import { lineDeleteGroup, lineKindOf } from "@/lib/deleteLine";
 import { drawnLineBezier, nextDrawnLineName, type DrawnLineType, type LineHit } from "@/lib/drawLine";
@@ -96,6 +96,7 @@ import {
 import { PrintModal } from "@/components/PrintModal";
 import { PatternShop } from "@/components/PatternShop";
 import { PartTypeShop } from "@/components/PartTypeShop";
+import { FunctionReference } from "@/components/FunctionReference";
 import { describeEdit, editParts } from "@/lib/editLabels";
 import { Collapsible } from "@/components/Collapsible";
 import { TailorSwitch } from "@/components/TailorSwitch";
@@ -571,7 +572,12 @@ export default function Home() {
     () =>
       partEntries
         .filter((e) => e.base)
-        .map((e): PartPiece => ({ id: e.file, geometry: e.base!, ...(e.pinnedTo ? { pinnedTo: e.pinnedTo } : {}) })),
+        .map((e): PartPiece => ({
+          id: e.file,
+          geometry: e.base!,
+          // pinned_to_matchpoint: pinned AND one outline with the host.
+          ...(e.pinnedTo ? { pinnedTo: e.pinnedTo, joined: true } : {}),
+        })),
     [partEntries]
   );
   const plotEval = useMemo(() => {
@@ -1156,12 +1162,8 @@ export default function Home() {
   // Seam-allowance polygons per piece for the plot.
   const allowanceByPiece = useMemo(() => {
     if (!showAllowance) return {};
-    const out: Record<string, Vec2[]> = {};
-    for (const p of plotPieces) {
-      const poly = seamAllowanceOutline(p.geometry);
-      if (poly) out[p.id] = poly;
-    }
-    return out;
+    // Joined parts (pinned_to_matchpoint) get one polygon with their host.
+    return allowanceOutlines(plotPieces);
   }, [plotPieces, showAllowance]);
 
   const mergeInstruction = !merge
@@ -2800,9 +2802,9 @@ export default function Home() {
           onToggle={() => setMeasurementsOpen((o) => !o)}
           hint={sizeLabel(selectedSet)}
         >
+                <h4>Select a standard measurement set:</h4>
                 {sizeSystems.length > 1 && (
                   <div className="field size-system-field">
-                    <label htmlFor="size-system">Size type</label>
                     <select
                       id="size-system"
                       className="set-select"
@@ -2816,7 +2818,7 @@ export default function Home() {
                     </select>
                   </div>
                 )}
-                <h4>Select or reset to a standard measurement set:</h4>
+
                 <div className="set-select-row">
                   <select
                     className={`set-select${anyMeasurementCustom ? " customized" : ""}`}
@@ -2843,19 +2845,7 @@ export default function Home() {
                   </button>
                 </div>
 
-                <h4>or define & save custom measurements:</h4>
-                {shownMeasurementNames.length === 0 ? (
-                  <p className="checkbox-note">
-                    {loadedParts.length === 0
-                      ? "No parts in this pattern yet, so no measurements are needed."
-                      : "The parts of this pattern don't use any body measurements."}
-                  </p>
-                ) : hiddenMeasurementCount > 0 ? (
-                  <p className="checkbox-note">
-                    Showing the {shownMeasurementNames.length} measurement{shownMeasurementNames.length === 1 ? "" : "s"} this
-                    pattern uses ({hiddenMeasurementCount} other{hiddenMeasurementCount === 1 ? "" : "s"} hidden).
-                  </p>
-                ) : null}
+                <h4>and optionally customize:</h4>
                 {activeMeasurement && (() => {
                   const name = activeMeasurement;
                   const custom = isCustomMeasurement(name);
@@ -2916,6 +2906,28 @@ export default function Home() {
                     </div>
                   );
                 })()}
+                {/* While "Measurements" is open: the figure of the selected measurement. */}
+                {measurementsOpen && activeMeasurement && (
+                  <aside className="figurine-panel" aria-label="How to measure">
+                    <h3 className="figurine-title">{measurementLabel(activeMeasurement)}</h3>
+                    <div className="figurine-frame">
+                      {missingFigures[activeMeasurement] ? (
+                        <p className="figurine-missing">No figure for this measurement yet.</p>
+                      ) : (
+                        <img
+                          key={activeMeasurement}
+                          src={`/api/figurines/${encodeURIComponent(activeMeasurement)}`}
+                          alt={`How to measure: ${measurementLabel(activeMeasurement)}`}
+                          onError={() => setMissingFigures((m) => ({ ...m, [activeMeasurement]: true }))}
+                        />
+                      )}
+                    </div>
+                    <p className="figurine-value">
+                      {Math.round((measurements[activeMeasurement] ?? 0) * 10) / 10} cm
+                    </p>
+                  </aside>
+                )}
+
 
                 {tailorMode && (
                   <div className="reload-csv reimport-measurements">
@@ -3378,27 +3390,6 @@ export default function Home() {
       </section>
 
       <section className="panel plot-panel">
-        {/* While "Measurements" is open: the figure of the selected measurement. */}
-        {measurementsOpen && activeMeasurement && (
-          <aside className="figurine-panel" aria-label="How to measure">
-            <h3 className="figurine-title">{measurementLabel(activeMeasurement)}</h3>
-            <div className="figurine-frame">
-              {missingFigures[activeMeasurement] ? (
-                <p className="figurine-missing">No figure for this measurement yet.</p>
-              ) : (
-                <img
-                  key={activeMeasurement}
-                  src={`/api/figurines/${encodeURIComponent(activeMeasurement)}`}
-                  alt={`How to measure: ${measurementLabel(activeMeasurement)}`}
-                  onError={() => setMissingFigures((m) => ({ ...m, [activeMeasurement]: true }))}
-                />
-              )}
-            </div>
-            <p className="figurine-value">
-              {Math.round((measurements[activeMeasurement] ?? 0) * 10) / 10} cm
-            </p>
-          </aside>
-        )}
         <div className="plot-main">
           <div className="plot-toolbar">
             <span className="plot-toolbar-info">
@@ -4179,6 +4170,8 @@ export default function Home() {
             </div>
           </div>
         </div>
+        {/* Tailor mode: the f:… functions for part JSON (hover = help). */}
+        {tailorMode && <FunctionReference />}
         {tailorMode && loadedParts.length > 0 && <InspectorPanel geometry={merged} />}
       </section>
     </main>

@@ -48,6 +48,33 @@ function isStraight(b: Bezier): boolean {
   );
 }
 
+/** Remove pendant sub-loops: the outline walk may pass a vertex twice, e.g.
+ *  a diamond (fisheye) dart attached to a notch tip by a single point
+ *  (basicTopWithDarts front: L36/L24/L23/L35 at the tip of L13/L12). The
+ *  smaller of the two cycles at such a vertex is dropped — the dart then
+ *  doesn't hide the notch from `bridgeDarts`, so the allowance no longer
+ *  dips deep into it. Loops without a repeated vertex are returned as is. */
+function dropPendantLoops<S extends { bezier: Bezier }>(loop: S[]): S[] {
+  const area = (segs: S[]) => Math.abs(signedArea(segs.flatMap((x) => sampleBezier(x.bezier).slice(0, -1))));
+  let segs = loop;
+  for (let guard = 0; guard < 50 && segs.length > 3; guard++) {
+    const keys = segs.map((x) => `${Math.round(x.bezier[0].x * 1e4)},${Math.round(x.bezier[0].y * 1e4)}`);
+    let i = -1, j = -1;
+    for (let a = 0; a < keys.length && i < 0; a++)
+      for (let b = a + 1; b < keys.length; b++)
+        if (keys[a] === keys[b]) {
+          i = a;
+          j = b;
+          break;
+        }
+    if (i < 0) break;
+    const inner = segs.slice(i, j);
+    const rest = [...segs.slice(0, i), ...segs.slice(j)];
+    segs = area(inner) <= area(rest) ? rest : inner;
+  }
+  return segs;
+}
+
 function sampleBezier(b: Bezier, n = 32): Vec2[] {
   if (isStraight(b)) return [b[0], b[3]];
   const pts: Vec2[] = [];
@@ -167,7 +194,7 @@ export function seamAllowanceOutline(g: GeometryResult): Vec2[] | null {
   const ob = extractOuterBoundary(boundarySegments(g));
   if (!ob.ok) return null;
 
-  const raw = ob.loop
+  const raw = dropPendantLoops(ob.loop)
     .map((s) => ({ bezier: s.bezier, d: allowanceCm(g, s.line) }))
     .filter((s) => len(sub(s.bezier[3], s.bezier[0])) > 1e-9 || !isStraight(s.bezier));
   if (raw.length < 2) return null;

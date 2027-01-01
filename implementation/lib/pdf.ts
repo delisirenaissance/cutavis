@@ -11,7 +11,7 @@
 // Text uses the standard Helvetica fonts (no embedding needed).
 
 import type { GeometryResult } from "./geometry";
-import { seamAllowanceOutline } from "./allowance";
+import { allowanceOutlines } from "./joinedOutline";
 import { labelCenter } from "./labelCenter";
 
 export type PaperFormat = "A4" | "A3" | "Letter";
@@ -39,6 +39,9 @@ export interface PrintPiece {
   geometry: GeometryResult;
   /** Display name (printed instead of the id when set). */
   name?: string;
+  pinnedTo?: string;
+  /** Joined to its host (pinned_to_matchpoint): one allowance outline. */
+  joined?: boolean;
 }
 
 export interface PrintOptions {
@@ -154,12 +157,8 @@ function samplePaths(paths: DrawPath[]): P[] {
 /** Seam-allowance polygons of all pieces (empty when switched off). */
 function allowancePolys(pieces: PrintPiece[], opts: PrintOptions): P[][] {
   if (!opts.showAllowance) return [];
-  const out: P[][] = [];
-  for (const pc of pieces) {
-    const poly = seamAllowanceOutline(pc.geometry);
-    if (poly) out.push(poly);
-  }
-  return out;
+  // Joined parts (pinned_to_matchpoint) share one outline with their host.
+  return Object.values(allowanceOutlines(pieces));
 }
 
 /** Points along a closed polygon, ≤ 2 mm apart (for bounds / ink detection). */

@@ -44,6 +44,14 @@
         "cut",
         "L28"
       ]
+    },
+    {
+      "type": "lineSpec",
+      "part": "basicTopWithDarts_Front_Passformklasse4",
+      "line": "L42",
+      "lineType": "marker",
+      "allowance": "fold-no-allowance",
+      "marker": null
     }
   ]
 }

@@ -85,6 +85,27 @@ running (they share `.next` and it corrupts; restart `npm run dev` to recover).
     that point: `PartPiece.pinnedTo` on the base piece, picked up by
     `applyPatternEdits` as an initial pin (so it moves/rotates with the host
     — and moving it moves the host too, like every pin; `unpin` works).
+  - **Joined outline** (`lib/joinedOutline.ts`): a part pinned via
+    pinned_to_matchpoint is `joined` (`PartPiece.joined`, set on the base
+    piece, kept by `applyPatternEdits` while the pin lasts). Host + joined
+    parts form ONE outline for the seam allowance (`allowanceOutlines`,
+    used by the plot, the PDF and the thumbnail): their lines combined
+    (`combinedGeometry`, keys `<id>::<line>`), seam/hem lines with a free
+    end pruned repeatedly (e.g. the placket's L2 lying inside the front),
+    outer face traced; one polygon on the HOST id, none on the members. Each
+    part alone may be open (the placket lacks the edge along the front; the
+    front's centre-front line may be aux/marker). If the combination has no
+    closed outline, every member falls back to its own. Cut/rotate still use
+    each piece's own outline. Verified: placket left edge −62.5 → allowance
+    −63.5; same polygon with front L42 seam or marker.
+  - **Hover / click area** (PatternSvg `outlinePaths` → `interactionOutline`):
+    if a piece's own outer walk repeats a line (open outline: it runs out and
+    back, and the even-odd fill then covered only stray loops — the front's
+    diamond dart was the only filled area with L42 aux), its main chain
+    (connected component with the longest chord sum) is closed by a straight
+    line between its two free ends. Interaction only, never the allowance.
+    Verified with L42 seam / aux / marker: front body filled, diamond not;
+    the placket gets an area too (before: none).
   - **Order** (`evaluateMatchedParts`, used by page `partEval`): a part is
     evaluated once everything it needs (`matchNeedsOf` = used match
     variables + f:isMatchPoint args + pinned_to_matchpoint) is provided by
@@ -675,7 +696,12 @@ The allowance is a closed polygon (cm) outside the piece's outer outline:
    signed area.
 4. Corners: convex corners are mitred (miter limit 4·d, otherwise a bevel);
    concave corners are connected directly.
-5. `removeLoops` then cuts out self-intersection loops oriented against the
+5. `dropPendantLoops` (before 2.): if the outline walk passes a vertex twice
+   (a diamond dart hanging off a notch tip by one point, basicTopWithDarts
+   front L36/L24/L23/L35 at the L13/L12 tip), the smaller cycle is dropped —
+   otherwise `bridgeDarts` couldn't bridge the notch and the allowance dipped
+   17 cm into it. Only that front changed in a regression over all patterns.
+   `removeLoops` then cuts out self-intersection loops oriented against the
    outline. These come from concave corners and from large allowances next to
    short segments.
 6. A change of allowance between smooth neighbouring lines shows as a small
@@ -868,6 +894,14 @@ leaves it.
     removed together with the Pattern tab.
 - Left of the canvas: the `edit-column` = "✎ Edit pattern" / "✓ Save & done"
   toggle, with the collapsible edit-tools bar below it in edit mode.
+- **Function reference** (tailor mode, right of the plot,
+  `components/FunctionReference.tsx`, data in `lib/geoFunctionDocs.ts` —
+  UPDATE IT when adding/changing an f: function in geometry.ts): one entry per
+  f: function; hover/focus shows a tooltip card (signature, instructions,
+  aliases, example) opening to the left over the plot; a click copies the
+  example snippet. Collapsible to an "ƒ" button (not persisted); hidden on
+  phones. Checked against the engine: lot offset +d on a left→right line lies
+  below it; bare line numbers work only in the prolong functions.
 - **Tailor mode** (`tailorMode`, persisted, default OFF; `TailorSwitch` at the
   top right of both pages):
   - Only when on are the Display section, the whole edit column (and

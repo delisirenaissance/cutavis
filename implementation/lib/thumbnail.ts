@@ -6,7 +6,7 @@
 // (the card's carousel ratio), then rasterised to PNG in the browser.
 
 import type { PartPiece } from "./edits";
-import { seamAllowanceOutline } from "./allowance";
+import { allowanceOutlines } from "./joinedOutline";
 
 export const THUMB_W = 800;
 export const THUMB_H = 600;
@@ -24,14 +24,11 @@ export function buildThumbnailSvg(pieces: PartPiece[]): string | null {
     maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
   };
 
+  // Joined parts (pinned_to_matchpoint) share one outline with their host.
+  const allowances = allowanceOutlines(pieces);
   const drawn = pieces.map((p) => {
     const g = p.geometry;
-    let allowance: { x: number; y: number }[] | null = null;
-    try {
-      allowance = seamAllowanceOutline(g);
-    } catch {
-      allowance = null;
-    }
+    const allowance: { x: number; y: number }[] | null = allowances[p.id] ?? null;
     const lines = Object.entries(g.paths)
       .filter(([k]) => g.lineTypes[k] !== "aux")
       .map(([k, d]) => [d, g.lineTypes[k] === "marker"] as const); // markers dotted

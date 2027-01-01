@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "wide-fit button down shirt",
+  "parts": [
+    "basicTopWithDarts_Back_Passformklasse4",
+    "basicTopWithDarts_Front_Passformklasse4",
+    "button_placket",
+    "classic_button_down_collar"
+  ],
+  "edits": []
+}

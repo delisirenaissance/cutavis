@@ -249,6 +249,9 @@ export interface PartPiece {
   name?: string;
   /** Id of the part this one is pinned to (see the "pin" edit). */
   pinnedTo?: string;
+  /** Pinned via "pinned_to_matchpoint": forms ONE outline with its host for
+   *  the seam allowance (lib/joinedOutline.ts). Kept while the pin lasts. */
+  joined?: boolean;
 }
 
 /** The label to show for a piece: its display name, else its id. */
@@ -337,6 +340,7 @@ export function applyPatternEdits(
   const pins = new Map<string, string>();
   // Pins given with the base pieces (e.g. "pinned_to_matchpoint" in the JSON).
   for (const b of bases) if (b.pinnedTo && b.pinnedTo !== b.id) pins.set(b.id, b.pinnedTo);
+  const joinedIds = new Set(bases.filter((b) => b.joined && b.pinnedTo).map((b) => b.id));
   const rootOf = (id: string): string => {
     let cur = id;
     for (let guard = 0; pins.has(cur) && guard < 1000; guard++) cur = pins.get(cur)!;
@@ -525,6 +529,7 @@ export function applyPatternEdits(
       geometry,
       ...(name ? { name } : {}),
       ...(pinnedTo && pieces.has(pinnedTo) ? { pinnedTo } : {}),
+      ...(pinnedTo && pieces.has(pinnedTo) && joinedIds.has(id) ? { joined: true } : {}),
     };
   });
 }

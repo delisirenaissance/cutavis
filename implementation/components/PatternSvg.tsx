@@ -1,5 +1,6 @@
 "use client";
 
+import { interactionOutline } from "@/lib/joinedOutline";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { GeometryResult, ResolvedPoint } from "@/lib/geometry";
 import { belongsToPart } from "@/lib/edits";
@@ -10,8 +11,6 @@ import { labelCenter } from "@/lib/labelCenter";
 import {
   snapToBoundary,
   bezierToPath,
-  boundarySegments,
-  extractOuterBoundary,
   bezierAt,
   parsePathBezier,
   buildArcTable,
@@ -229,11 +228,13 @@ export function PatternSvg({
     const out: Record<string, string> = {};
     for (const part of parts) {
       try {
-        const ob = extractOuterBoundary(boundarySegments(part.geometry));
-        if (!ob.ok || ob.loop.length === 0) continue;
-        const [first] = ob.loop;
+        // Open outlines (e.g. a part joined to another via pinned_to_matchpoint)
+        // are closed between their free ends for this (lib/joinedOutline.ts).
+        const loop = interactionOutline(part.geometry);
+        if (!loop || loop.length === 0) continue;
+        const [first] = loop;
         let d = `M ${first.bezier[0].x} ${first.bezier[0].y}`;
-        for (const seg of ob.loop) {
+        for (const seg of loop) {
           const [, c1, c2, e] = seg.bezier;
           d += ` C ${c1.x} ${c1.y} ${c2.x} ${c2.y} ${e.x} ${e.y}`;
         }

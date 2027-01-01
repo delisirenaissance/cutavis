@@ -2396,7 +2396,164 @@ svg {
   font-size: 12px;
 }
 
+/* ── f:… function reference, right of the plot (tailor mode) ────────────── */
+
+.fn-ref {
+  flex: 0 0 210px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-left: 1px solid var(--border);
+  padding-left: 12px;
+  font-size: 12px;
+  /* no overflow clipping: the tooltips open to the left, over the plot */
+}
+
+.fn-ref.collapsed {
+  flex: 0 0 auto;
+  padding-left: 6px;
+}
+
+.fn-ref-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.fn-ref-head h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.fn-ref-toggle {
+  border: 1px solid var(--border);
+  background: none;
+  color: var(--text);
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 4px 7px;
+}
+
+.fn-ref.collapsed .fn-ref-toggle {
+  font-style: italic;
+  font-weight: 700;
+}
+
+.fn-ref-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.fn-ref-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fn-ref-item {
+  position: relative;
+}
+
+.fn-ref-name {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 5px 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  cursor: copy;
+  font: inherit;
+}
+
+.fn-ref-name code {
+  font-size: 11.5px;
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.fn-ref-summary {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.fn-ref-name:hover,
+.fn-ref-name:focus-visible {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.fn-ref-tip {
+  display: none;
+  position: absolute;
+  top: 0;
+  right: calc(100% + 10px);
+  z-index: 50;
+  width: 320px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.fn-ref-item:hover .fn-ref-tip,
+.fn-ref-name:focus-visible + .fn-ref-tip {
+  display: block;
+}
+
+.fn-ref-tip p {
+  margin: 6px 0 0;
+}
+
+.fn-ref-sig {
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.fn-ref-alias {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.fn-ref-example-label {
+  margin-top: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.fn-ref-example {
+  margin: 3px 0 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.06);
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
 @media (max-width: 700px) {
+  /* The f:… function reference needs hover tooltips: hidden on phones. */
+  .fn-ref {
+    display: none;
+  }
+
   /* The measurement figure goes below the plot. */
   .figurine-panel {
     order: 1;

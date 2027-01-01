@@ -1,22 +1,167 @@
 {
-  "part_specific_user_definable_variables": {},
+  "part_specific_user_definable_variables": {
+    "placketWidth": {
+      "descriptor":"button placket width",
+      "value": 3,
+      "minvalue": 2,
+      "maxvalue": 7
+    },
+    "collarStandHeight": {
+      "descriptor":"collar stand height",
+      "value": 3,
+      "minvalue": 2,
+      "maxvalue": 5
+    },
+    "collarTightness": {
+      "descriptor":"collar tightness",
+      "value": 1,
+      "minvalue": 0,
+      "maxvalue": 3
+    }
+   },
   "local_variables": {},
   "part_type": ["collar"],
   "can_be_combined_with_types": ["upperbody"],
   "used_match_variables": ["necklineLengthFront", "necklineLengthBack"],
   "points": {
    "1": {"x": "0", "y": "-7"},
-   "2": {"x": "point(1->x) - necklineLengthFront -3", "y": "point(1->y)"}
+   "2": {
+       "x": "point(1->x) - (necklineLengthFront + necklineLengthBack)", 
+       "y": "point(1->y)"
+    },
+   "3": {
+       "x": "point(1->x) - (necklineLengthFront + necklineLengthBack + placketWidth/2)", 
+       "y": "point(1->y)"
+    },
+   "4": {
+       "x": "point(1->x) - (necklineLengthBack )", 
+       "y": "point(1->y)"
+    },
+   "5": {
+       "x": "point(1->x)", 
+       "y": "point(1->y) - collarStandHeight"
+    },
+   "6": {
+       "x": "point(4->x) + 0.3 * (collarTightness/3)", 
+       "y": "point(1->y) - collarStandHeight"
+    },
+    "7": { 
+       "x&y": "f:lotPointOnLineAtDistance(L2, collarStandHeight, -necklineLengthFront)" 
+     },
+    "8": { 
+       "x&y": "f:lotPointOnLineAtDistance(L3, necklineLengthFront, -collarStandHeight)" 
+     },
+     "9": { 
+       "x&y": "f:prolongLineToReachLength(L5, necklineLengthFront/3, EP)" 
+     },
+   "9b": {
+       "x": "point(9->x)", 
+       "y": "point(4->y)"
+    },
+     "10": { 
+       "x&y": "f:prolongLineToReachLength(L3, necklineLengthFront/3 - (0.3 + 0.125* collarTightness) , EP)" 
+     },
+   "10b": {
+       "x": "point(10->x)", 
+       "y": "point(6->y)"
+    },
+    "11": { 
+       "x&y": "f:lotPointOnLineAtDistance(L6, collarStandHeight, -necklineLengthFront*(2/3))" 
+     },
+    "12": { 
+       "x&y": "f:lotPointOnLineAtDistance(L7, necklineLengthFront*(2/3), -collarStandHeight)" 
+     },
+     "13": { 
+       "x&y": "f:prolongLineToReachLength(L8, necklineLengthFront/3, EP)" 
+     },
+     "14": { 
+       "x&y": "f:prolongLineToReachLength(L7, necklineLengthFront/3 - (0.3 + 0.125* collarTightness) , EP)" 
+     },    
+   "15": { 
+       "x&y": "f:lotPointOnLineAtDistance(L9, collarStandHeight, -necklineLengthFront*(1/3))" 
+     },
+    "16": { 
+       "x&y": "f:lotPointOnLineAtDistance(L10, necklineLengthFront*(1/3), -collarStandHeight)" 
+     },
+    "17": { "x&y": "f:prolongLineToAddLength(L10, placketWidth/2, EP)" },
+    "18": { "x&y": "f:prolongLineToAddLength(L11, placketWidth/2, SP)" }
    },
   "lines": {
     "L1": {
       "lineType": "aux",
-      "linePointReferences": [
-        "1",
-        "1",
-        "2",
-        "2"
-      ]
+      "linePointReferences": ["1", "1","4", "4"]
+    },
+    "L2": {
+      "lineType": "aux",
+      "linePointReferences": ["4", "4","6", "6"]
+    },
+    "L3": {
+      "lineType": "aux",
+      "linePointReferences": ["6", "6","7", "7"]
+    },
+    "L4": {
+      "lineType": "aux",
+      "linePointReferences": ["4", "4","2", "2"]
+    },
+    "L5": {
+      "lineType": "aux",
+      "linePointReferences": ["4", "4","8", "8"]
+    },
+    "L6": {
+      "lineType": "aux",
+      "linePointReferences": ["9", "9","10", "10"]
+    },
+    "L7": {
+      "lineType": "aux",
+      "linePointReferences": ["10", "10","11", "11"]
+    },
+    "L8": {
+      "lineType": "aux",
+      "linePointReferences": ["9", "9","12", "12"]
+    },
+    "L9": {
+      "lineType": "aux",
+      "linePointReferences": ["13", "13","14", "14"]
+    },
+    "L10": {
+      "lineType": "aux",
+      "linePointReferences": ["14", "14","15", "15"]
+    },
+    "L11": {
+      "lineType": "seam",
+      "linePointReferences": ["16", "13","9b", "4"]
+    },
+    "L12": {
+      "lineType": "seam",
+      "linePointReferences": ["4", "4","1", "1"]
+    },
+    "L13": {
+      "lineType": "fold",
+      "linePointReferences": ["1", "1","5", "5"]
+    },
+    "L14": {
+      "lineType": "fold",
+      "linePointReferences": ["5", "5","6", "6"]
+    },
+    "L15": {
+      "lineType": "fold",
+      "linePointReferences": ["6", "10b","14", "15"]
+    },
+    "L16": {
+      "lineType": "marker",
+      "linePointReferences": ["15", "15","16", "16"]
+    },
+    "L17": {
+      "lineType": "seam",
+      "linePointReferences": ["15", "15","17", "17"]
+    },
+    "L18": {
+      "lineType": "seam",
+      "linePointReferences": ["17", "17","18", "18"]
+    },
+    "L19": {
+      "lineType": "seam",
+      "linePointReferences": ["18", "18","16", "16"]
     }
    }
 }
